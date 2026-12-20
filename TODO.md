@@ -176,3 +176,7 @@
   the TripUpdates); an alert naming a tram with a real disruption effect.
 - Vehicle positions (`rome_rtgtfs_vehicle_positions_feed.pb`) if a "where is
   my bus" feature is wanted.
+
+## Next patch
+
+Next patch: r2 minors (502 on conditional TripUpdates read, text body without markup message, volume ~0.6 GB/day in docs, test for the 304 copy); measure night alerts rebuild (M9, 01:00-04:00 UTC).
