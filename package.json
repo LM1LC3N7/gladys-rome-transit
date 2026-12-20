@@ -1,6 +1,6 @@
 {
   "name": "gladys-rome-transit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Gladys Assistant external integration for public transport in Rome (Italy): next bus and tram departures in real time and tram line status, from the open data of Roma Capitale. Unofficial.",
   "type": "module",
