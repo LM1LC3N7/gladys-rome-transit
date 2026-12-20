@@ -18,6 +18,8 @@ import {
   STALE_FEED_MAX_MS,
   FEED_REBUILD_MS,
   DEAD_FEED_SECONDS,
+  SERVICE_ANSWER_MS,
+  SERVICE_WINDOW_MS,
   startsWithMarkup,
 } from '../src/api/realtime.js';
 import {
@@ -27,8 +29,10 @@ import {
   readFloorMs,
 } from '../src/devices/pollSchedule.js';
 import { GtfsRealtimeDecodeError } from '../src/api/gtfsRealtime.js';
+import { clearPauses } from '../src/api/http.js';
 import { NETWORK } from '../src/network.js';
 import { encodeFeed } from './helpers/gtfsRealtimeEncoder.js';
+import { stopTimesPayload } from './helpers/fixtures.js';
 import { restoreFetch, stubFetch } from './helpers/stubFetch.js';
 
 const NOW_MS = 1_760_100_000_000;
@@ -89,7 +93,11 @@ function feed(timestamp = NOW) {
   });
 }
 
-beforeEach(() => clearRealtimeCache());
+beforeEach(() => {
+  clearRealtimeCache();
+  // A 403 or 404 of the open feed pauses it (review r1, M3).
+  clearPauses();
+});
 afterEach(() => restoreFetch());
 
 test('departures are mapped from stop codes, named, sorted and filtered', async () => {
@@ -209,6 +217,123 @@ test('a feed served cut short or empty: the last good read stands in a while', a
   );
 });
 
+const STOPTIMES = '/v5/stoptimes';
+/** Transitous at the probe station: a departure in `minutes`, or none. */
+const timetable = (minutes) => stopTimesPayload(NOW_MS, minutes === null ? [] : [{ minutes }]);
+
+test('a fresh feed without any trip, while the timetable expects departures, is a failed read', async () => {
+  // The header alone, dated now (15 bytes): what the server would publish if
+  // the vehicle tracking stopped. A deleted trip is no trip either.
+  const empty = encodeFeed({ timestamp: NOW });
+  const deleted = encodeFeed({
+    timestamp: NOW,
+    entities: [{ isDeleted: true, tripUpdate: { trip: { tripId: 'x', routeId: '40' } } }],
+  });
+  const [stop] = config.watched.stops;
+  for (const body of [empty, deleted, encodeFeed({})]) {
+    clearRealtimeCache();
+    restoreFetch();
+    const calls = stubFetch({ [FEED]: body, [STOPTIMES]: timetable(5) });
+    await assert.rejects(fetchDepartures(config, stop, { now: NOW_MS, mono: NOW_MS }), (err) => {
+      assert.ok(err instanceof GtfsRealtimeDecodeError);
+      assert.match(err.message, /feed without any trip/);
+      assert.match(err.userMessage.en, /lists no vehicle at all/);
+      assert.match(err.userMessage.fr, /ne contient aucun véhicule/);
+      return true;
+    });
+    // The timetable of the probe station (Termini) was asked.
+    assert.match(calls[1].url, /stopId=it-Lazio-Rome_05000&n=5/);
+  }
+  // One trip, for another stop: the feed is good, this stop has no departure.
+  clearRealtimeCache();
+  restoreFetch();
+  const oneTrip = stubFetch({
+    [FEED]: encodeFeed({
+      timestamp: NOW,
+      entities: [
+        {
+          tripUpdate: {
+            trip: { tripId: 'far', routeId: '119' },
+            stopTimeUpdates: [{ stopId: '30945', arrival: { time: NOW + 60 } }],
+          },
+        },
+      ],
+    }),
+  });
+  assert.deepEqual(await fetchDepartures(config, stop, { now: NOW_MS, mono: NOW_MS }), []);
+  // A feed with trips never asks the timetable.
+  assert.equal(oneTrip.length, 1);
+  // After a good read, the empty feed is a broken one: the last good read
+  // stands in for 5 minutes, then the failure shows.
+  clearRealtimeCache();
+  restoreFetch();
+  let served = feed();
+  stubFetch({ [FEED]: () => served, [STOPTIMES]: timetable(5) });
+  assert.equal((await fetchDepartures(config, stop, { now: NOW_MS, mono: NOW_MS })).length, 2);
+  served = empty;
+  const later = NOW_MS + 60_000;
+  assert.equal((await fetchDepartures(config, stop, { now: later, mono: later })).length, 2);
+  const late = NOW_MS + STALE_FEED_MAX_MS + 1000;
+  await assert.rejects(
+    fetchDepartures(config, stop, { now: late, mono: late }),
+    GtfsRealtimeDecodeError,
+  );
+});
+
+test('a feed without any trip when the timetable expects nothing within the hour: "no departure"', async () => {
+  const empty = encodeFeed({ timestamp: NOW });
+  const [stop] = config.watched.stops;
+  // Nothing scheduled in the next hour (a departure 90 min away is not now).
+  for (const answer of [timetable(null), timetable(90)]) {
+    clearRealtimeCache();
+    restoreFetch();
+    stubFetch({ [FEED]: empty, [STOPTIMES]: answer });
+    assert.deepEqual(await fetchDepartures(config, stop, { now: NOW_MS, mono: NOW_MS }), []);
+  }
+  // The answer stands 10 minutes, then the timetable is asked again.
+  clearRealtimeCache();
+  restoreFetch();
+  let answer = timetable(null);
+  const calls = stubFetch({ [FEED]: empty, [STOPTIMES]: () => answer });
+  await fetchDepartures(config, stop, { now: NOW_MS, mono: 0 });
+  answer = stopTimesPayload(NOW_MS + SERVICE_ANSWER_MS + 60_000, [{ minutes: 5 }]);
+  const at = (ms) => fetchDepartures(config, stop, { now: NOW_MS + ms, mono: ms });
+  assert.deepEqual(await at(SERVICE_ANSWER_MS - 60_000), []);
+  assert.equal(calls.filter((call) => call.url.includes(STOPTIMES)).length, 1);
+  // Asked again: now the feed is doubtful; the last good (empty) read stands
+  // in for 5 minutes, then the failure shows.
+  assert.deepEqual(await at(SERVICE_ANSWER_MS + 60_000), []);
+  assert.equal(calls.filter((call) => call.url.includes(STOPTIMES)).length, 2);
+  await assert.rejects(at(SERVICE_ANSWER_MS + 60_000 + STALE_FEED_MAX_MS), GtfsRealtimeDecodeError);
+  assert.equal(SERVICE_WINDOW_MS, 60 * 60_000);
+  // Transitous unable to tell: the empty feed stays doubtful.
+  clearRealtimeCache();
+  restoreFetch();
+  stubFetch({ [FEED]: empty, [STOPTIMES]: { status: 503, body: 'down' } });
+  await assert.rejects(
+    fetchDepartures(config, stop, { now: NOW_MS, mono: NOW_MS }),
+    GtfsRealtimeDecodeError,
+  );
+});
+
+test('a withdrawn feed (404, 410) says so and is read again after 10 min, then up to an hour', async () => {
+  const calls = stubFetch({ [FEED]: { status: 404, body: 'Not Found' } });
+  await assert.rejects(getTripUpdates(config, { fresh: true }), (err) => {
+    assert.equal(err.status, 404);
+    assert.match(err.userMessage.en, /no longer published at its address/);
+    assert.match(err.userMessage.fr, /n’est plus publié à son adresse/);
+    return true;
+  });
+  // Paused: nothing sent, the same cause, and when the next try is.
+  await assert.rejects(getTripUpdates(config, { fresh: true }), (err) => {
+    assert.match(err.userMessage.en, /no longer published.*Next try in 10 min\./);
+    assert.match(err.userMessage.fr, /Prochain essai dans 10 min\./);
+    return true;
+  });
+  assert.equal(calls.length, 1);
+  assert.match(realtimeErrorFor(410, '', 'Alerts').userMessage.en, /Alerts file is no longer/);
+});
+
 test('a trip Transitous has not listed gets the only direction of its route', () => {
   const board = departuresFromFeed(
     {
@@ -236,7 +361,8 @@ test('an open feed failing is not about a key', async () => {
     fetchDepartures(config, config.watched.stops[0], { now: NOW_MS, mono: NOW_MS }),
     (err) => {
       assert.equal(err.status, 403);
-      assert.equal(err.userMessage, undefined);
+      assert.match(err.userMessage.en, /refuses to serve the TripUpdates feed/);
+      assert.doesNotMatch(`${err.userMessage.en} ${err.userMessage.fr}`, /key|clé/i);
       return true;
     },
   );
@@ -402,9 +528,11 @@ test('a JSON answer of the gateway is told as such, never decoded', async () => 
 });
 
 test('a web page in place of the feed (moved or withdrawn) is an error, never "no departure"', async () => {
+  const page = (text) => new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(text)]);
   for (const route of [
     { status: 200, body: '<!DOCTYPE html><html><body>Pagina non trovata</body></html>' },
     { status: 200, body: '\n\n  <html>', headers: { 'Content-Type': 'text/html' } },
+    { status: 200, body: page('<!DOCTYPE html><html>Pagina non trovata</html>') },
   ]) {
     clearRealtimeCache();
     restoreFetch();
@@ -422,6 +550,16 @@ test('a web page in place of the feed (moved or withdrawn) is an error, never "n
   const read = await getTripUpdates(config, { fresh: true });
   assert.ok(read.stopTimes.length > 0);
   assert.equal(startsWithMarkup(new Uint8Array([0x20, 0x0a])), false);
+  // Every FeedMessage starts with 0x0a: a header 60 bytes long reads "\n<",
+  // then a header field, never a letter.
+  const header60 = new Uint8Array([0x0a, 0x3c, 0x0a, 0x03, 0x32, 0x2e, 0x30, 0x18, 0x01]);
+  assert.equal(startsWithMarkup(header60), false);
+  assert.equal(startsWithMarkup(new Uint8Array([0x0a, 0x3c, 0x10, 0x00])), false);
+  // A page saved with a byte order mark, or opening on a comment or a close tag.
+  assert.equal(startsWithMarkup(page('<!DOCTYPE html>')), true);
+  assert.equal(startsWithMarkup(page('\r\n <html>')), true);
+  assert.equal(startsWithMarkup(new TextEncoder().encode('<?xml version="1.0"?>')), true);
+  assert.equal(startsWithMarkup(new TextEncoder().encode('\n</p>')), true);
   assert.equal(startsWithMarkup(new Uint8Array(0)), false);
 });
 
@@ -484,4 +622,33 @@ test('the last good read stands in for a broken feed for 5 minutes, not longer',
   const at = (ms) => fetchDepartures(config, stop, { now: NOW_MS, mono: ms });
   assert.equal((await at(299_000)).length, 2);
   await assert.rejects(at(301_000), GtfsRealtimeDecodeError);
+});
+
+// --- Conditional reads (review r1, M6) ------------------------------------------
+
+test('a feed not rebuilt since the last read is asked with If-Modified-Since: 304 serves the copy', async () => {
+  const lastModified = 'Sun, 20 Dec 2026 05:30:11 GMT';
+  const whole = feed();
+  let answer = { status: 200, body: whole, headers: { 'Last-Modified': lastModified } };
+  const calls = stubFetch({ [FEED]: () => answer });
+  const [stop] = config.watched.stops;
+  assert.equal((await fetchDepartures(config, stop, { now: NOW_MS, mono: 0 })).length, 2);
+  assert.equal(calls[0].headers['If-Modified-Since'], undefined);
+
+  answer = { status: 304, body: '' };
+  const next = NOW_MS + 60_000;
+  assert.equal((await fetchDepartures(config, stop, { now: next, mono: 60_000 })).length, 2);
+  assert.equal(calls[1].headers['If-Modified-Since'], lastModified);
+
+  // A header that is not an HTTP date is never sent back.
+  answer = { status: 200, body: whole, headers: { 'Last-Modified': 'yesterday' } };
+  const third = NOW_MS + 120_000;
+  await fetchDepartures(config, stop, { now: third, mono: 120_000 });
+  answer = { status: 200, body: whole };
+  await fetchDepartures(config, stop, { now: third + 60_000, mono: 180_000 });
+  assert.equal(calls[3].headers['If-Modified-Since'], undefined);
+  // A 304 never asked for is not a feed.
+  clearRealtimeCache();
+  answer = { status: 304, body: '' };
+  await assert.rejects(getTripUpdates(config, { fresh: true }), RealtimeApiError);
 });

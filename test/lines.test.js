@@ -10,6 +10,7 @@ import {
   boundMessage,
   clearLineStatusMemory,
   isActive,
+  lineRouteIds,
   UNTRUSTED_HEADER_READS,
   MAX_MESSAGE,
   LINE_STATUS,
@@ -144,6 +145,46 @@ test('a bus route written with a zero is not the tram of the same number', () =>
     },
   ]);
   assert.ok(status.lines.every((line) => line.status === LINE_STATUS.NORMAL));
+});
+
+test('the real Rome route ids of each tram line, variants and replacement buses included', () => {
+  // Written out, not read from NETWORK: a wrong route_id there must fail here.
+  const ids = Object.fromEntries(NETWORK.lines.map((line) => [line.id, lineRouteIds(line)]));
+  assert.deepEqual(ids, {
+    tram_2: ['2', '2BUS'],
+    tram_3: ['3', '3L', '3NAV'],
+    tram_5: ['5'],
+    tram_8: ['8', '8BUS'],
+    tram_14: ['14', '14L', '14NAV'],
+    tram_19: ['19', '19BUS', '19L', '19NAV'],
+  });
+  // A variant appears in the table: it counts without a code change.
+  assert.deepEqual(lineRouteIds({ routeIds: ['5'] }, ['5', '5NAV', '05B', '50', '5x']), [
+    '5',
+    '5NAV',
+  ]);
+});
+
+test('an alert on a tram variant or its replacement bus is the tram line', () => {
+  // The real alerts of 2026-12-20: "19L" reduced service, "8BUS" with the
+  // works of tram 3, "14NAV" a shuttle; "03" and "20L" are buses.
+  const alert = (routeId, effect) => ({
+    effect,
+    informedEntities: [{ routeId }],
+    headerText: [{ text: `Linea ${routeId}`, language: 'it' }],
+  });
+  const status = statuses(
+    read([alert('19L', 2), alert('8BUS', 4), alert('14', 1), alert('03', 1), alert('20L', 1)]),
+  );
+  assert.deepEqual(status, {
+    tram_2: LINE_STATUS.NORMAL,
+    tram_3: LINE_STATUS.NORMAL,
+    tram_5: LINE_STATUS.NORMAL,
+    tram_8: LINE_STATUS.NOTICE,
+    tram_14: LINE_STATUS.DISRUPTED,
+    tram_19: LINE_STATUS.DISRUPTED,
+  });
+  assert.equal(statuses(read([alert('3NAV', 6)])).tram_3, LINE_STATUS.NOTICE);
 });
 
 test('an alerts header 20 min old is stale; 19 min is read; ahead of now is unknown', async () => {

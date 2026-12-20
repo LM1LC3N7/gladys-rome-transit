@@ -24,11 +24,29 @@ import {
   GtfsRealtimeDecodeError,
 } from './gtfsRealtime.js';
 import { NETWORK } from '../network.js';
+import { routeIds } from './stops.js';
 
 const logger = createLogger({ name: 'lines' });
 
 /** The lines of the device, from src/network.js. Never rename an id. */
 export const LINES = NETWORK.lines;
+
+/**
+ * The route_ids that count for a line: its own, and their variants in the
+ * route table (`NETWORK.lineRouteVariant`: in Rome "19L", "19NAV" and the
+ * replacement bus "19BUS" are tram 19).
+ * @param {{ routeIds: string[] }} line
+ * @param {string[]} [tableIds] every route_id of the table
+ * @returns {string[]}
+ */
+export function lineRouteIds(line, tableIds = routeIds()) {
+  const variant = NETWORK.lineRouteVariant;
+  if (!variant) return [...line.routeIds];
+  const variants = tableIds.filter(
+    (id) => !line.routeIds.includes(id) && line.routeIds.some((base) => variant(base, id)),
+  );
+  return [...line.routeIds, ...variants];
+}
 
 /** What a line can be doing, from the integration's point of view. */
 export const LINE_STATUS = {
@@ -129,7 +147,10 @@ export function parseAlerts(feed, { language, now = Date.now() }) {
   const lines = new Map(
     LINES.map((line) => [line.id, { ...line, status: LINE_STATUS.NORMAL, messages: [] }]),
   );
-  const lineOfRoute = new Map(LINES.flatMap((line) => line.routeIds.map((id) => [id, line.id])));
+  const tableIds = routeIds();
+  const lineOfRoute = new Map(
+    LINES.flatMap((line) => lineRouteIds(line, tableIds).map((id) => [id, line.id])),
+  );
 
   for (const alert of feed?.alerts ?? []) {
     if (alert.effect === ALERT_EFFECT.ACCESSIBILITY_ISSUE) continue;

@@ -29,11 +29,25 @@ export const TRANSITOUS_API_URL = 'https://api.transitous.org/api';
 // schedule, a few times a year: a day is plenty.
 const DESCRIPTION_MAX_AGE_MS = 24 * 60 * 60_000;
 
+/**
+ * What the user reads when Transitous fails: the timetable source named, not
+ * the operator's feed (which may be answering well).
+ */
+export const TRANSITOUS_DOWN_MESSAGE = {
+  en: 'Transitous, which gives the metro timetable, does not answer right now.',
+  fr: 'Transitous, qui donne les horaires du métro, ne répond pas pour l’instant.',
+};
+
 /** Error of the Transitous API. */
 export class TransitousError extends Error {
-  constructor(message) {
+  /**
+   * @param {string} message
+   * @param {{ userMessage?: { en: string, fr: string } }} [options]
+   */
+  constructor(message, { userMessage = TRANSITOUS_DOWN_MESSAGE } = {}) {
     super(message);
     this.name = 'TransitousError';
+    this.userMessage = userMessage;
   }
 }
 
@@ -68,7 +82,8 @@ export function gtfsId(transitousId) {
 function entryRoute(entry) {
   return String(
     routeLabel(gtfsId(entry?.routeId)) ||
-      String(entry?.routeShortName ?? '').replace(/^0+(?=.)/, '') ||
+      // Zeros kept: in Rome "05B" and "5B" would be two routes.
+      String(entry?.routeShortName ?? '') ||
       entry?.routeLongName ||
       entry?.displayName ||
       '',
@@ -164,7 +179,12 @@ async function stopTimesAt(id, count, ids) {
 export async function stopTimes(code, { count = 10 } = {}) {
   const stop = stopByCode(code);
   if (!stop) {
-    throw new TransitousError(`Stop ${code} is not in the stop table`);
+    throw new TransitousError(`Stop ${code} is not in the stop table`, {
+      userMessage: {
+        en: `Stop ${code} is not in the stop table.`,
+        fr: `L’arrêt ${code} n’est pas dans la table des arrêts.`,
+      },
+    });
   }
   const ids = new Set(stop.ids);
   const lists = await Promise.all(stop.query.map((id) => stopTimesAt(id, count, ids)));
@@ -249,6 +269,43 @@ export function formatRoutes(description) {
 }
 
 /**
+ * Whether the timetable expects a departure at a station within a window:
+ * any platform of its group, any route. Asks Transitous once per query id of
+ * the code; throws TransitousError when it cannot tell.
+ * @param {string} code
+ * @param {{ now: number, windowMs: number }} options `now` in ms (wall clock)
+ * @returns {Promise<boolean>}
+ */
+export async function scheduleExpects(code, { now, windowMs }) {
+  const stop = stopByCode(code);
+  if (!stop) throw new TransitousError(`Stop ${code} is not in the stop table`);
+  const payloads = await Promise.all(
+    stop.query.map((id) =>
+      getJson(`/v5/stoptimes?stopId=${encodeURIComponent(NETWORK.transitousPrefix + id)}&n=5`),
+    ),
+  );
+  return payloads.some((payload) =>
+    (Array.isArray(payload?.stopTimes) ? payload.stopTimes : []).some((entry) => {
+      if (entry?.cancelled || entry?.tripCancelled) return false;
+      const at = Date.parse(entry?.place?.departure ?? entry?.place?.arrival);
+      return Number.isFinite(at) && at >= now - 60_000 && at <= now + windowMs;
+    }),
+  );
+}
+
+/**
+ * How many departures to ask Transitous for a board. A station answers for
+ * all its platforms at once (Termini: four, 2-3 departures each out of 10,
+ * measured 2026-12-20), then filtered to the platform of the code: a stop
+ * only the metro serves asks for 30 (5-9 per platform), enough for the 5
+ * departures a board may show.
+ * @param {string} code
+ */
+export function scheduleCount(code) {
+  return stopByCode(code)?.scheduleOnly ? 30 : 10;
+}
+
+/**
  * The upcoming departures of a watched stop from Transitous, in the shape the
  * operator's real-time path produces (src/api/realtime.js `departuresFromFeed`),
  * so the devices, widgets and scenes do not care where the board came from.
@@ -258,7 +315,7 @@ export function formatRoutes(description) {
  */
 export async function scheduledDepartures(stop, { now = Date.now() } = {}) {
   const nowSeconds = Math.floor(now / 1000);
-  const departures = await stopTimes(stop.id, { count: 10 });
+  const departures = await stopTimes(stop.id, { count: scheduleCount(stop.id) });
   return departures
     .filter((departure) => departure.time >= nowSeconds - 30)
     .filter(

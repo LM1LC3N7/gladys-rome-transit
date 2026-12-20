@@ -8,8 +8,8 @@
   {
     "name": "a 429 does not pause",
     "file": "src/api/http.js",
-    "from": "response.status === 429 || response.status >= 500",
-    "to": "response.status >= 500"
+    "from": "status === 429 || status >= 500 || refused",
+    "to": "status >= 500 || refused"
   },
   {
     "name": "Retry-After ignored",
@@ -26,8 +26,8 @@
   {
     "name": "the pause does not grow",
     "file": "src/api/http.js",
-    "from": "PAUSE_MIN_MS * 2 ** Math.min(",
-    "to": "PAUSE_MIN_MS * 1 ** Math.min("
+    "from": "const growing = PAUSE_MIN_MS * 2 ** Math.min(",
+    "to": "const growing = PAUSE_MIN_MS * 1 ** Math.min("
   },
   {
     "name": "a success does not lift the pause",
@@ -68,8 +68,8 @@
   {
     "name": "restored pause on the wall clock",
     "file": "src/api/http.js",
-    "from": "pauses.set(key, { until: monoNow + left, failures })",
-    "to": "pauses.set(key, { until: left, failures })"
+    "from": "pauses.set(key, { until: monoNow + left, failures, status })",
+    "to": "pauses.set(key, { until: left, failures, status })"
   },
   {
     "name": "a pause decided on the wall clock",
@@ -242,8 +242,8 @@
   {
     "name": "alert text not folded",
     "file": "src/network.js",
-    "from": ".replace(/\\s+/g, ' ')",
-    "to": ""
+    "from": ".replace(/\\s+/g, ' ')\n    .trim();",
+    "to": ".trim();"
   },
   {
     "name": "a metro code in lower case unknown",
@@ -274,5 +274,167 @@
     "file": "scripts/update-stops.mjs",
     "from": "rest = rest.slice(start);",
     "to": "rest = '';"
+  },
+  {
+    "name": "r1 M5: tram 14 route id wrong",
+    "file": "src/network.js",
+    "from": "{ id: 'tram_14', routeIds: ['14']",
+    "to": "{ id: 'tram_14', routeIds: ['41']"
+  },
+  {
+    "name": "r1 I1: tram variants ignored",
+    "file": "src/api/lines.js",
+    "from": "const variant = NETWORK.lineRouteVariant;",
+    "to": "const variant = null;"
+  },
+  {
+    "name": "r1 I1: a route with digits after the line number is a variant",
+    "file": "src/network.js",
+    "from": "/^[A-Z]+$/.test(routeId.slice(base.length))",
+    "to": "/^[A-Z0-9]+$/.test(routeId.slice(base.length))"
+  },
+  {
+    "name": "r1 I2: an empty feed is no departure everywhere",
+    "file": "src/api/realtime.js",
+    "from": "if (decodedFor(entry, stopIds).tripCount === 0 && (await serviceExpected(now, mono))) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "r1 I2: the timetable is not asked (night empty feed refused)",
+    "file": "src/api/realtime.js",
+    "from": "  if (!probe) return true;\n",
+    "to": "  return true;\n"
+  },
+  {
+    "name": "r1 I2: timetable unknown taken as no service",
+    "file": "src/api/realtime.js",
+    "from": "timetable unknown: ${err.message}`);\n    return true;",
+    "to": "timetable unknown: ${err.message}`);\n    return false;"
+  },
+  {
+    "name": "r1 I2: any later departure counts as within the hour",
+    "file": "src/api/transitous.js",
+    "from": "at >= now - 60_000 && at <= now + windowMs",
+    "to": "at >= now - 60_000"
+  },
+  {
+    "name": "r1 I2: the timetable answer never ages",
+    "file": "src/api/realtime.js",
+    "from": "mono - serviceAnswer.mono < SERVICE_ANSWER_MS",
+    "to": "true"
+  },
+  {
+    "name": "r1 I2: deleted trips counted",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "if (tripUpdate) tripCount += 1;",
+    "to": "tripCount += 1;"
+  },
+  {
+    "name": "r1 M1: metro board asks 10",
+    "file": "src/api/transitous.js",
+    "from": "scheduleOnly ? 30 : 10",
+    "to": "scheduleOnly ? 10 : 10"
+  },
+  {
+    "name": "r1 M2: Transitous failure without its cause",
+    "file": "src/api/transitous.js",
+    "from": "{ userMessage = TRANSITOUS_DOWN_MESSAGE } = {}",
+    "to": "{ userMessage } = {}"
+  },
+  {
+    "name": "r1 M3: a withdrawn feed (404) not paused",
+    "file": "src/api/http.js",
+    "from": "[403, 404, 410].includes(status)",
+    "to": "[403, 410].includes(status)"
+  },
+  {
+    "name": "r1 M3: a refused feed (403) not paused",
+    "file": "src/api/http.js",
+    "from": "[403, 404, 410].includes(status)",
+    "to": "[404, 410].includes(status)"
+  },
+  {
+    "name": "r1 M3: a withdrawn feed paused like a 5xx",
+    "file": "src/api/http.js",
+    "from": "status === 404 || status === 410 ? gonePauseFor(failures)",
+    "to": "false ? gonePauseFor(failures)"
+  },
+  {
+    "name": "r1 M3: no 1 h cap on a withdrawn feed",
+    "file": "src/api/http.js",
+    "from": "return Math.min(GONE_PAUSE_MAX_MS, growing);",
+    "to": "return growing;"
+  },
+  {
+    "name": "r1 M3: the open feeds never pause on 403/404",
+    "file": "src/api/realtime.js",
+    "from": "withdrawnPauses: Boolean(NETWORK.realtime.keyless),",
+    "to": "withdrawnPauses: false,"
+  },
+  {
+    "name": "r1 M3: a paused withdrawn feed loses its cause",
+    "file": "src/api/realtime.js",
+    "from": "err.status === 404 || err.status === 410\n",
+    "to": "false\n"
+  },
+  {
+    "name": "r1 M3: no message for a 404",
+    "file": "src/api/realtime.js",
+    "from": "  if (status === 404 || status === 410) {\n    return new RealtimeApiError(`${message} (withdrawn)`",
+    "to": "  if (false) {\n    return new RealtimeApiError(`${message} (withdrawn)`"
+  },
+  {
+    "name": "r1 M3: the pause cause lost at a restart",
+    "file": "src/api/http.js",
+    "from": "Number.isInteger(entry?.status) && entry.status >= 400 ? entry.status : null",
+    "to": "null"
+  },
+  {
+    "name": "r1 M4: byte order mark not skipped",
+    "file": "src/api/realtime.js",
+    "from": "body[2] === 0xbf ? 3 : 0",
+    "to": "body[2] === 0xbf ? 0 : 0"
+  },
+  {
+    "name": "r1 M4: a 60-byte header read as a page",
+    "file": "src/api/realtime.js",
+    "from": "return byte === 0x3c && isTagStart(body[at + 1]);",
+    "to": "return byte === 0x3c;"
+  },
+  {
+    "name": "r1 M6: If-Modified-Since never sent",
+    "file": "src/api/realtime.js",
+    "from": "kept ? { 'If-Modified-Since': kept.lastModified } : {}",
+    "to": "{}"
+  },
+  {
+    "name": "r1 M6: any Last-Modified sent back",
+    "file": "src/api/realtime.js",
+    "from": "/^[A-Za-z]{3}, [0-9A-Za-z :]{1,40} GMT$/.test(lastModified)",
+    "to": "lastModified"
+  },
+  {
+    "name": "r1 M6: a 304 never asked for accepted",
+    "file": "src/api/realtime.js",
+    "from": "if (response.status === 304 && extraHeaders['If-Modified-Since']) return response;",
+    "to": "if (response.status === 304) return response;"
+  },
+  {
+    "name": "r1 M7: out-of-service stops kept",
+    "file": "src/network.js",
+    "from": "!/\\bnon attiva\\b|\\btemporaneamente soppr/i.test(String(row.stop_name ?? ''))",
+    "to": "true"
+  },
+  {
+    "name": "r1 M7: double spaces kept",
+    "file": "src/network.js",
+    "from": "    .trim()\n    .replace(/\\s+/g, ' ');",
+    "to": "    .trim();"
+  },
+  {
+    "name": "r1 M8: Transitous route zeros dropped",
+    "file": "src/api/transitous.js",
+    "from": "String(entry?.routeShortName ?? '') ||",
+    "to": "String(entry?.routeShortName ?? '').replace(/^0+(?=.)/, '') ||"
   }
 ]

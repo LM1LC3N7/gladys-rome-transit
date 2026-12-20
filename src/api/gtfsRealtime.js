@@ -357,12 +357,15 @@ function readEntity(reader, stopIds) {
  *     arrival: { time?: number, delay?: number } | undefined,
  *     departure: { time?: number, delay?: number } | undefined,
  *   }[],
- * }} the feed timestamp (POSIX seconds) and the matching stop times
+ *   tripCount: number,
+ * }} the feed timestamp (POSIX seconds), the matching stop times, and the
+ *   number of trip updates of the whole feed (every stop, not deleted)
  */
 export function decodeTripUpdates(buffer, watchedStopIds) {
   const stopIds = new Set(watchedStopIds);
   const reader = new Reader(buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer));
   let timestamp;
+  let tripCount = 0;
   const stopTimes = [];
 
   forEachField(reader, (field, wire) => {
@@ -381,6 +384,7 @@ export function decodeTripUpdates(buffer, watchedStopIds) {
       // An empty watch list still walks the entities, for the header and the
       // well-formedness check: the connection test relies on it.
       const tripUpdate = readEntity(reader.readMessage(), stopIds);
+      if (tripUpdate) tripCount += 1;
       for (const update of tripUpdate?.updates ?? []) {
         stopTimes.push({
           stopId: update.stopId,
@@ -399,7 +403,7 @@ export function decodeTripUpdates(buffer, watchedStopIds) {
     return false;
   });
 
-  return { timestamp, stopTimes };
+  return { timestamp, tripCount, stopTimes };
 }
 
 // --- Service alerts ------------------------------------------------------------

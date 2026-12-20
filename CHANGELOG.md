@@ -28,6 +28,24 @@ the notes of the version's GitHub Release.
 - A web page served in place of a feed (moved or withdrawn) is an error,
   never "no departure" nor "Normal".
 - Attribution of the CC BY-SA 4.0 data in the status line and the docs.
+- A tram line also covers its variants and replacement buses of the route
+  table (`19L`, `19NAV`, `19BUS`, `3L`, `3NAV`, `8BUS`…): an alert naming
+  them no longer leaves the tram "Normal".
+- A trip updates file without any trip, while the timetable expects
+  departures within the hour, is a failed read (last good read for 5 minutes,
+  then the outage), never "no departure" at every stop.
+- A withdrawn feed (HTTP 404, 410) says so and is asked again after 10
+  minutes, growing to an hour; a refused one (403) pauses like a 429.
+- The feeds are read with `If-Modified-Since` (304: the copy kept); the data
+  volume (~0.4-0.5 GB a day) is said in the docs.
+- Metro boards ask Transitous for 30 departures (a station answers for all its
+  platforms); a Transitous failure names Transitous.
+- A web page with a byte order mark is told from a feed; a feed whose header
+  is 60 bytes long is no longer at risk of reading as a page.
+- The 16 stops marked out of service in the archive ("Non Attiva",
+  "Temporaneamente Soppressa") are left out of the stop list; double spaces
+  in names folded.
+- A route Transitous names outside the stop list keeps its leading zeros.
 - Dashboard widgets, scene triggers and scene actions.
 - A pause per source after a 429, a 5xx or no answer (1 minute doubling up to
   6 hours, `Retry-After` kept), saved in `/data`; bounded response bodies; the

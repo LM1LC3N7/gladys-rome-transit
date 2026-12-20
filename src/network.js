@@ -86,7 +86,10 @@ const SMALL_WORDS = new Set([
  * @param {string} text
  */
 export function tidyName(text) {
-  const value = String(text ?? '').trim();
+  // A few names carry a double space ("UNIVERSITA'  LA SAPIENZA"): one.
+  const value = String(text ?? '')
+    .trim()
+    .replace(/\s+/g, ' ');
   if (/\p{Ll}/u.test(value)) return value;
   let first = true;
   return value.replace(/\p{L}+/gu, (word, offset) => {
@@ -144,7 +147,13 @@ export const NETWORK = {
     termsUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
     // The bus and tram stop names are in capitals, the metro ones in mixed case.
     stopName: (row) => tidyName(row.stop_name),
-    keepStop: () => true,
+    /**
+     * A stop the archive marks out of service in its name ("CASSIA/PARETO/NON
+     * ATTIVA", "… - TEMPORANEAMENTE SOPPRESSA", cut to "… SOPPR"): 16 on
+     * 2026-12-20, left out of the table so Discovery never proposes them.
+     * @param {{ stop_name?: string }} row
+     */
+    keepStop: (row) => !/\bnon attiva\b|\btemporaneamente soppr/i.test(String(row.stop_name ?? '')),
     // Every agency of the archive (Atac and the Roma TPL companies) is in the
     // real time: none is left out.
     ownAgency: null,
@@ -181,6 +190,15 @@ export const NETWORK = {
     portal: 'https://romamobilita.it/sistemi-e-tecnologie/open-data/',
     tripUpdatesUrl: `${FEEDS}/rome_rtgtfs_trip_updates_feed.pb`,
     alertsUrl: `${FEEDS}/rome_rtgtfs_service_alerts_feed.pb`,
+    /**
+     * The station whose timetable tells whether a TripUpdates feed without
+     * any trip can be true: Termini (05000, its bus terminal and night
+     * buses). Transitous listed departures there at 02:30 and 04:00 local
+     * (n5, n11, n46, nMB, nMB1… checked 2026-12-20): Rome never sleeps, so
+     * an empty feed is a doubtful read at any hour — unless the timetable
+     * itself expects nothing in the hour (src/api/realtime.js).
+     */
+    serviceProbe: '05000',
     /** The TripUpdates are rebuilt about every 60 s: never read faster. */
     rebuildMs: 60_000,
     /** The service alerts are rebuilt every 5 minutes: never read faster. */
@@ -218,7 +236,8 @@ export const NETWORK = {
    * GTFS route_id values. The metro is not a line here: on 2026-12-20 the
    * alerts feed named buses and trams only, and a line no alert can name
    * would always read "Normal" (TODO.md). The `id` keys are forever: Gladys
-   * keys the features, the history and the scenes on them.
+   * keys the features, the history and the scenes on them. A line also
+   * covers its variants of the route table (`lineRouteVariant`).
    */
   lines: [
     { id: 'tram_2', routeIds: ['2'], name: { en: 'Tram 2', fr: 'Tram 2' } },
@@ -228,6 +247,19 @@ export const NETWORK = {
     { id: 'tram_14', routeIds: ['14'], name: { en: 'Tram 14', fr: 'Tram 14' } },
     { id: 'tram_19', routeIds: ['19'], name: { en: 'Tram 19', fr: 'Tram 19' } },
   ],
+  /**
+   * Whether a route_id of the table is a variant of a line's route: the
+   * line's number followed by letters only. Rome runs its trams under works
+   * as such routes ("3L", "3NAV", "14L", "14NAV", "19L", "19NAV") and their
+   * replacement buses as "2BUS", "8BUS", "19BUS" (gtfs/routes.json,
+   * 2026-12-20); the alerts name them, not the tram. The variants are read
+   * from the table, not listed here: a new "5NAV" counts once the table has
+   * it. "20L" (the bus 20) is not tram 2, "03" (a bus) is not tram 3.
+   * @param {string} base a route_id of `lines[].routeIds`
+   * @param {string} routeId a route_id of the table
+   */
+  lineRouteVariant: (base, routeId) =>
+    routeId.startsWith(base) && /^[A-Z]+$/.test(routeId.slice(base.length)),
   /** "Tram lines" in the device and widget names. */
   linesName: { en: 'Tram lines', fr: 'Lignes de tram' },
 

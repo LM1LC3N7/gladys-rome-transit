@@ -65,6 +65,12 @@ are grey: "~12 min" means "scheduled in 12 minutes".
 - **Tram line status**: the open service alerts, read every 5 minutes (they
   are rebuilt every 5 minutes; 300 seconds is the shortest interval).
 
+**Data volume**: the trip updates file holds the whole network (about 300 KB,
+not compressed by the server), so reading it once a minute costs about
+0.4-0.5 GB a day per Gladys. The integration asks "only if changed since"
+(`If-Modified-Since`): a file not rebuilt since the last read costs a few
+bytes. Raise the departures interval to read less.
+
 When a server answers with an error, is overloaded (HTTP 429, 5xx) or does
 not answer, the integration leaves it alone for a minute, then 2, 4… up to 6
 hours, or longer if the server asks for it (`Retry-After`, capped at 6
@@ -78,7 +84,11 @@ scene actions say it too.
 **The data may be withdrawn.** Roma Mobilità may move or withdraw its feeds.
 A missing file, a web page served in place of a feed, or an empty answer is
 never shown as "no departure" nor as a line running normally: it is a failed
-read, as above. Roma Mobilità also gives these data as a travel aid only:
+read, as above. A file withdrawn (HTTP 404, 410) is asked again after 10
+minutes, then 20, 40, up to an hour; a refusal (HTTP 403) pauses like an
+overloaded server. A trip updates file listing no vehicle at all while the
+timetable expects departures within the hour (Rome runs night buses: at any
+hour) is a failed read too, never "no departure" at every stop. Roma Mobilità also gives these data as a travel aid only:
 they may be incomplete, and may not show the real state of the service.
 
 ## Watching other stops (work, school…)
@@ -128,7 +138,9 @@ are `MEA`, `MEB`, `MEB1` and `MEC`.
 **Tram lines:** for each tram line (2, 3, 5, 8, 14, 19), a **status**
 (`Normal`, `Disrupted`, `Notice` or `Unknown`) and the **message** of the
 alert, as Roma Mobilità writes it: **in Italian** (the feed has no other
-language).
+language). A line covers its variants and its replacement buses, as the
+alerts name them: tram 19 is also `19L`, `19NAV` and `19BUS`, tram 3 `3L`
+and `3NAV`, tram 14 `14L` and `14NAV`, tram 8 `8BUS`, tram 2 `2BUS`.
 
 No service, reduced service, major delays or a severe alert are a
 disruption; any other announcement (a detour, the usual case in Rome, works,
@@ -140,7 +152,8 @@ not been read for a while; the message of each line then says why, and after
 three such reads in a row the integration status says it too.
 
 The metro has no line here: in December 2026 the open alerts named buses and
-trams only, and a line no alert can name would always read `Normal`.
+trams only, and a line no alert can name would always read `Normal`. No metro
+line does not mean that the metro runs normally.
 
 ## Scenes
 
@@ -168,6 +181,10 @@ trams only, and a line no alert can name would always read `Normal`.
 | "Stop … is not in the Rome GTFS stop list"            | Check the number on the sign. A brand new stop comes with the next version of the integration.                |
 | "Rome GTFS did not answer well lately: next try in …" | Nothing to do: the integration tries again by itself at that time; the devices show 999 / `Unknown`.          |
 | "answered a web page instead of the … feed"           | The feed may have moved or been withdrawn: the integration tries again; if it lasts, tell us on the forum.    |
+| "… is no longer published at its address"             | The file was withdrawn or moved (HTTP 404): see the Roma Mobilità open data page; tried again up to hourly.   |
+| "… refuses to serve the … feed to this integration"   | The server blocks the integration (HTTP 403): tried again after a pause; if it lasts, tell us on the forum.   |
+| "… lists no vehicle at all (tracking down?)"          | The vehicle tracking of the feed is down: nothing to do, the devices come back with the next good read.       |
+| "Transitous, which gives the metro timetable, …"      | Transitous (metro timetable) does not answer: the buses and trams are not affected; tried again later.        |
 | A stop stays at 999                                   | No departure coming (at night), or a route filter matching no route of the stop (mind the zeros: `05` ≠ `5`). |
 
 ## Privacy, data and licences

@@ -70,6 +70,13 @@ un **~** et sont en gris : « ~12 min » veut dire « prévu dans 12 minutes ».
   les 5 minutes (elles sont reconstruites toutes les 5 minutes ; 300 secondes
   est l’intervalle le plus court).
 
+**Volume de données** : le fichier des passages couvre tout le réseau
+(environ 300 Ko, non compressé par le serveur) ; le lire une fois par minute
+coûte environ 0,4 à 0,5 Go par jour et par Gladys. L’intégration demande
+« seulement s’il a changé » (`If-Modified-Since`) : un fichier non reconstruit
+depuis la dernière lecture ne coûte que quelques octets. Augmentez
+l’intervalle des passages pour lire moins.
+
 Quand un serveur répond par une erreur, est surchargé (HTTP 429, 5xx) ou ne
 répond pas, l’intégration le laisse tranquille une minute, puis 2, 4…
 jusqu’à 6 heures, ou plus longtemps s’il le demande (`Retry-After`, plafonné
@@ -83,7 +90,12 @@ prochaine bonne lecture. Les widgets et les actions de scène le disent aussi.
 **Les données peuvent être retirées.** Roma Mobilità peut déplacer ou retirer
 ses flux. Un fichier absent, une page web servie à la place d’un flux ou une
 réponse vide n’est jamais affiché comme « aucun passage » ni comme une ligne
-qui roule normalement : c’est une lecture ratée, comme ci-dessus. Roma
+qui roule normalement : c’est une lecture ratée, comme ci-dessus. Un fichier
+retiré (HTTP 404, 410) est redemandé après 10 minutes, puis 20, 40, jusqu’à
+une heure ; un refus (HTTP 403) met en pause comme un serveur surchargé. Un
+fichier des passages sans aucun véhicule alors que les horaires prévoient des
+départs dans l’heure (Rome a des bus de nuit : à toute heure) est aussi une
+lecture ratée, jamais « aucun passage » à tous les arrêts. Roma
 Mobilità fournit aussi ces données comme une aide au voyage seulement : elles
 peuvent être incomplètes et ne pas montrer l’état réel du service.
 
@@ -136,7 +148,10 @@ tram. Les lignes de métro sont `MEA`, `MEB`, `MEB1` et `MEC`.
 **Lignes de tram :** pour chaque ligne de tram (2, 3, 5, 8, 14, 19), un
 **état** (`Normal`, `Perturbé`, `Avis` ou `Inconnu`) et le **message** de
 l’alerte, tel que Roma Mobilità l’écrit : **en italien** (le flux n’a pas
-d’autre langue).
+d’autre langue). Une ligne couvre ses variantes et ses bus de remplacement,
+tels que les alertes les nomment : le tram 19 est aussi `19L`, `19NAV` et
+`19BUS`, le tram 3 `3L` et `3NAV`, le tram 14 `14L` et `14NAV`, le tram 8
+`8BUS`, le tram 2 `2BUS`.
 
 Une interruption, un service réduit, de gros retards ou une alerte grave sont
 une perturbation ; toute autre annonce (une déviation, le cas habituel à Rome,
@@ -150,7 +165,8 @@ l’état de l’intégration le dit aussi.
 
 Le métro n’a pas de ligne ici : en décembre 2026, les alertes ouvertes ne
 nommaient que des bus et des trams, et une ligne qu’aucune alerte ne peut
-nommer serait toujours `Normal`.
+nommer serait toujours `Normal`. L’absence de ligne de métro ne veut pas dire
+que le métro roule normalement.
 
 ## Scènes
 
@@ -180,6 +196,10 @@ nommer serait toujours `Normal`.
 | « L’arrêt … n’est pas dans la liste des arrêts Rome GTFS »  | Vérifiez le numéro sur le panneau. Un arrêt tout neuf arrive avec la version suivante de l’intégration.                                 |
 | « Rome GTFS a mal répondu ces derniers temps : prochain … » | Rien à faire : l’intégration réessaie d’elle-même à ce moment-là ; les appareils affichent 999 / `Inconnu`.                             |
 | « a répondu par une page web au lieu du flux … »            | Le flux a peut-être été déplacé ou retiré : l’intégration réessaie ; si cela dure, dites-le sur le forum.                               |
+| « … n’est plus publié à son adresse »                       | Le fichier a été retiré ou déplacé (HTTP 404) : voir la page open data de Roma Mobilità ; redemandé jusqu’à une fois par heure.         |
+| « … refuse de servir le flux … à cette intégration »        | Le serveur bloque l’intégration (HTTP 403) : nouvel essai après une pause ; si cela dure, dites-le sur le forum.                        |
+| « … ne contient aucun véhicule (suivi en panne ?) »         | Le suivi des véhicules du flux est en panne : rien à faire, les appareils reviennent à la prochaine bonne lecture.                      |
+| « Transitous, qui donne les horaires du métro, … »          | Transitous (horaires du métro) ne répond pas : les bus et trams ne sont pas touchés ; nouvel essai plus tard.                           |
 | Un arrêt reste à 999                                        | Aucun passage à venir (la nuit), ou un filtre de lignes qui ne correspond à aucune ligne de l’arrêt (attention aux zéros : `05` ≠ `5`). |
 
 ## Vie privée, données et licences

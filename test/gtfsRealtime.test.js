@@ -110,7 +110,21 @@ test('skips the fields it does not read and the deleted entities', () => {
 
 test('an empty watch list still walks the feed', () => {
   const feed = encodeFeed({ timestamp: NOW, entities: [{ tripUpdate: { trip: {} } }] });
-  assert.deepEqual(decodeTripUpdates(feed, []), { timestamp: NOW, stopTimes: [] });
+  assert.deepEqual(decodeTripUpdates(feed, []), { timestamp: NOW, tripCount: 1, stopTimes: [] });
+});
+
+test('every trip of the feed is counted, watched or not, deleted ones left out', () => {
+  const trip = (id, stopId) => ({
+    tripUpdate: { trip: { tripId: id }, stopTimeUpdates: [{ stopId, arrival: { time: NOW } }] },
+  });
+  const feed = encodeFeed({
+    timestamp: NOW,
+    entities: [trip('a', '1'), trip('b', '2'), { ...trip('c', '1'), isDeleted: true }, {}],
+  });
+  const decoded = decodeTripUpdates(feed, ['1']);
+  assert.equal(decoded.tripCount, 2);
+  assert.equal(decoded.stopTimes.length, 1);
+  assert.equal(decodeTripUpdates(encodeFeed({ timestamp: NOW }), ['1']).tripCount, 0);
 });
 
 test('a truncated payload is reported as a malformed feed', () => {

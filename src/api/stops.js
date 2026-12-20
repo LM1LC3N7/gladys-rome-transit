@@ -94,6 +94,11 @@ export function routeLabel(routeId) {
   return loadRoutes()[String(routeId)] ?? null;
 }
 
+/** Every route_id of the table. */
+export function routeIds() {
+  return Object.keys(loadRoutes());
+}
+
 /**
  * A route as a filter compares it: upper case, without the leading zeros
  * some operators publish ("099" is the 99) — unless the network writes

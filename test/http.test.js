@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   clearPauses,
+  GONE_PAUSE_MAX_MS,
+  GONE_PAUSE_MIN_MS,
   loadPauses,
   MAX_BODY_BYTES,
   PAUSE_MAX_MS,
@@ -162,6 +164,57 @@ test('a 404 does not pause: it is not the server struggling', async () => {
   stubFetch({ trip_updates_feed: { status: 404, body: '' } });
   await request(TRIPS);
   assert.equal(pausedFor(TRIPS), 0);
+});
+
+test('a revocable feed withdrawn (404, 410) pauses 10 min, doubling, at most an hour', async () => {
+  let status = 404;
+  const calls = stubFetch({ trip_updates_feed: () => ({ status, body: '' }) });
+  const expected = [10, 20, 40, 60, 60].map((minutes) => minutes * 60_000);
+  for (const [index, ms] of expected.entries()) {
+    status = index % 2 ? 410 : 404;
+    await request(TRIPS, { withdrawnPauses: true });
+    assert.equal(pausedFor(TRIPS), ms);
+    await assert.rejects(request(TRIPS, { withdrawnPauses: true }), (err) => {
+      assert.ok(err instanceof SourcePausedError);
+      assert.equal(err.status, status);
+      return true;
+    });
+    clock.advance(ms);
+  }
+  assert.equal(calls.length, expected.length);
+  assert.equal(GONE_PAUSE_MAX_MS, 60 * 60_000);
+  assert.equal(GONE_PAUSE_MIN_MS, 10 * 60_000);
+  // A success lifts it.
+  status = 200;
+  await request(TRIPS, { withdrawnPauses: true });
+  assert.equal(pausedFor(TRIPS), 0);
+});
+
+test('a revocable feed refused (403) pauses like a 429; elsewhere a 403 or 404 does not', async () => {
+  stubFetch({
+    trip_updates_feed: { status: 403, body: '' },
+    '/api/v5/stoptimes': { status: 404, body: '' },
+  });
+  await request(TRIPS, { withdrawnPauses: true });
+  assert.equal(pausedFor(TRIPS), PAUSE_MIN_MS);
+  clearPauses();
+  await request(TRIPS);
+  assert.equal(pausedFor(TRIPS), 0);
+  // Transitous answers 404 for one unknown stop: the others still read.
+  const transitous = 'https://api.transitous.org/api/v5/stoptimes?stopId=x';
+  await request(transitous);
+  assert.equal(pausedFor(transitous), 0);
+});
+
+test('the cause of a pause survives a restart', async (t) => {
+  await dataDir(t);
+  await loadPauses();
+  stubFetch({ trip_updates_feed: { status: 410, body: '' } });
+  await request(TRIPS, { withdrawnPauses: true });
+  await stopPauses();
+  await resetPauseStore();
+  await loadPauses();
+  await assert.rejects(request(TRIPS), (err) => err.status === 410);
 });
 
 test('the wall clock jumping neither lifts nor stretches a pause', async () => {

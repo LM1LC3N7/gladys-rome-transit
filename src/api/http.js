@@ -12,6 +12,10 @@
 //     while (a pause per source, growing from 1 minute to 6 hours, never
 //     shorter than its `Retry-After`), so a struggling server never sees a
 //     storm of retries; the pause survives a restart (/data/pauses.json);
+//   - a revocable open feed (`withdrawnPauses`) answering 403 (an anti-robot
+//     wall) pauses the same way, and 404 or 410 (the file withdrawn) pauses
+//     from 10 minutes to an hour: never a read per minute for ever at a file
+//     that is gone;
 //   - a body is read up to a bound (`readBody`): a source serving something
 //     huge is cut before it fills the 256 MB container.
 // -----------------------------------------------------------------------------
@@ -39,6 +43,11 @@ export const PAUSE_MIN_MS = 60_000;
 /** The longest pause, `Retry-After` included. */
 export const PAUSE_MAX_MS = 6 * 60 * 60_000;
 
+/** The pause after a first 404 or 410 of a revocable feed, then doubled per failure. */
+export const GONE_PAUSE_MIN_MS = 10 * 60_000;
+/** The longest pause of a withdrawn feed: it may come back. */
+export const GONE_PAUSE_MAX_MS = 60 * 60_000;
+
 /** The biggest body read: a whole-network TripUpdates feed is ~1 MB. */
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 /** The biggest error body read: only a few words of it are ever matched. */
@@ -49,12 +58,14 @@ export class SourcePausedError extends Error {
   /**
    * @param {string} source
    * @param {number} retryInMs
+   * @param {number | null} [status] the HTTP status of the last failure (null: no answer)
    */
-  constructor(source, retryInMs) {
+  constructor(source, retryInMs, status = null) {
     super(`${source} paused after failures, next try in ${Math.ceil(retryInMs / 1000)} s`);
     this.name = 'SourcePausedError';
     this.source = source;
     this.retryInMs = retryInMs;
+    this.status = status;
   }
 }
 
@@ -84,7 +95,7 @@ export function setHttpClock(next = {}) {
 /**
  * The paused sources, by key (origin + path: the TripUpdates and the alerts of
  * one server pause apart, every Transitous stop shares the Transitous pause).
- * @type {Map<string, { until: number, failures: number }>}
+ * @type {Map<string, { until: number, failures: number, status: number | null }>}
  */
 const pauses = new Map();
 
@@ -125,10 +136,25 @@ export function pauseFor(failures, asked) {
   return Math.min(PAUSE_MAX_MS, Math.max(growing, asked ?? 0));
 }
 
-function recordFailure(key, asked, atLeast = 0) {
+/**
+ * The pause of a withdrawn feed (404, 410) after one more failure in a row.
+ * @param {number} failures
+ */
+export function gonePauseFor(failures) {
+  const growing = GONE_PAUSE_MIN_MS * 2 ** Math.min(Math.max(0, failures - 1), 16);
+  return Math.min(GONE_PAUSE_MAX_MS, growing);
+}
+
+/**
+ * @param {string} key
+ * @param {number | null} asked the `Retry-After` delay, in ms
+ * @param {number} [atLeast] the failures in a row to count at least
+ * @param {number | null} [status] the HTTP status (null: no answer)
+ */
+function recordFailure(key, asked, atLeast = 0, status = null) {
   const failures = Math.max((pauses.get(key)?.failures ?? 0) + 1, atLeast);
-  const ms = pauseFor(failures, asked);
-  pauses.set(key, { until: clock.monotonic() + ms, failures });
+  const ms = status === 404 || status === 410 ? gonePauseFor(failures) : pauseFor(failures, asked);
+  pauses.set(key, { until: clock.monotonic() + ms, failures, status });
   logger.warn(`${key}: failure #${failures}, paused for ${Math.round(ms / 1000)} s`);
   schedulePausesSave();
 }
@@ -158,6 +184,14 @@ export function pausedFor(url) {
   const pause = pauses.get(sourceKey(url));
   if (!pause) return 0;
   return Math.max(0, pause.until - clock.monotonic());
+}
+
+/**
+ * The HTTP status that paused a source, or null (no answer, no pause).
+ * @param {string} url
+ */
+export function pauseStatus(url) {
+  return pauses.get(sourceKey(url))?.status ?? null;
 }
 
 /** Forget every pause (tests). */
@@ -190,7 +224,9 @@ function serializePauses() {
   const entries = {};
   for (const [key, pause] of pauses) {
     const left = pause.until - monoNow;
-    if (left > 0) entries[key] = { until: wallNow + left, failures: pause.failures };
+    if (left > 0) {
+      entries[key] = { until: wallNow + left, failures: pause.failures, status: pause.status };
+    }
   }
   return `${JSON.stringify({ version: 1, pauses: entries })}\n`;
 }
@@ -237,8 +273,9 @@ export async function loadPauses() {
       const failures = Number(entry?.failures);
       if (!Number.isFinite(left) || left <= 0 || left > PAUSE_MAX_MS) continue;
       if (!Number.isInteger(failures) || failures < 1 || failures > 64) continue;
+      const status = Number.isInteger(entry?.status) && entry.status >= 400 ? entry.status : null;
       // A pause taken in this run since the start wins over the saved one.
-      if (!pauses.has(key)) pauses.set(key, { until: monoNow + left, failures });
+      if (!pauses.has(key)) pauses.set(key, { until: monoNow + left, failures, status });
     }
   } catch (err) {
     if (err.code !== 'ENOENT' && !stopped) {
@@ -286,16 +323,18 @@ export async function resetPauseStore() {
 /**
  * `fetch` with the integration's timeout and User-Agent, unless the source is
  * paused (`SourcePausedError`, nothing sent). A 429, a 5xx or no answer
- * pauses the source; any other answer lifts its pause.
+ * pauses the source; so do a 403, a 404 and a 410 of a revocable feed
+ * (`withdrawnPauses`: one file per source; never Transitous, where a 404 is
+ * one unknown stop among many); any other answer lifts its pause.
  *
  * @param {string} url
- * @param {{ headers?: Record<string, string> }} [options]
+ * @param {{ headers?: Record<string, string>, withdrawnPauses?: boolean }} [options]
  * @returns {Promise<Response>}
  */
-export async function request(url, { headers = {} } = {}) {
+export async function request(url, { headers = {}, withdrawnPauses = false } = {}) {
   const key = sourceKey(url);
   const left = pausedFor(url);
-  if (left > 0) throw new SourcePausedError(new URL(url).host, left);
+  if (left > 0) throw new SourcePausedError(new URL(url).host, left, pauseStatus(url));
   let response;
   try {
     response = await fetch(url, {
@@ -306,10 +345,14 @@ export async function request(url, { headers = {} } = {}) {
     recordFailure(key, null);
     throw err;
   }
-  if (response.status === 429 || response.status >= 500) {
+  const { status } = response;
+  const refused = withdrawnPauses && [403, 404, 410].includes(status);
+  if (status === 429 || status >= 500 || refused) {
     recordFailure(
       key,
       retryAfterMs(response.headers.get('retry-after'), response.headers.get('date'), clock.now()),
+      0,
+      status,
     );
   } else {
     recordSuccess(key);

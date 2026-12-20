@@ -15,7 +15,7 @@ import {
   tidyHeadsign,
   TransitousError,
 } from '../src/api/transitous.js';
-import { distanceMeters } from '../src/api/stops.js';
+import { distanceMeters, stopByCode } from '../src/api/stops.js';
 import { NETWORK } from '../src/network.js';
 import { stopTimesPayload } from './helpers/fixtures.js';
 import { restoreFetch, stubFetch } from './helpers/stubFetch.js';
@@ -59,7 +59,7 @@ test('the departures: route labels from the table, other bays and termini droppe
       { minutes: 8, stopId: '5833' },
       { minutes: 9, cancelled: true },
       { minutes: 10, pickupType: 'NOT_ALLOWED' },
-      // A route the table does not know: the short name, without its zeros.
+      // A route the table does not know: the short name, zeros kept.
       {
         minutes: 11,
         routeId: 'new',
@@ -80,9 +80,47 @@ test('the departures: route labels from the table, other bays and termini droppe
     [
       ['40', 'Downtown', 0, false],
       ['64', 'Downtown | Macewan', 120, false],
-      ['R5', 'Mount Royal U', 0, true],
+      ['0R5', 'Mount Royal U', 0, true],
     ],
   );
+});
+
+test('a metro board asks Transitous for 30 departures: the station answers for every platform', async () => {
+  // Termini answers for its four platforms at once: 10 left 2-3 per platform.
+  const calls = stubFetch({
+    '/v5/stoptimes': stopTimesPayload(NOW, [
+      { minutes: 3, routeId: 'MEA', shortName: 'MEA', stopId: 'AD12' },
+    ]),
+  });
+  assert.equal(stopByCode('AD12').scheduleOnly, true);
+  const board = await scheduledDepartures({ id: 'AD12', routes: [] }, { now: NOW });
+  assert.equal(board.length, 1);
+  assert.match(calls[0].url, /&n=30$/);
+  // A bus stop keeps 10.
+  await scheduledDepartures({ id: '70042', routes: [] }, { now: NOW });
+  assert.match(calls[1].url, /&n=10$/);
+});
+
+test('Transitous failing says Transitous, never the Rome feed', async () => {
+  stubFetch({ '/v5/stoptimes': { status: 503, body: 'down' } });
+  await assert.rejects(scheduledDepartures({ id: 'AD12', routes: [] }, { now: NOW }), (err) => {
+    assert.ok(err instanceof TransitousError);
+    assert.match(err.userMessage.en, /^Transitous, which gives the metro timetable/);
+    assert.match(err.userMessage.fr, /^Transitous, qui donne les horaires du métro/);
+    assert.doesNotMatch(err.userMessage.en, /GTFS/);
+    return true;
+  });
+});
+
+test('a route Transitous names outside the table keeps its zeros', async () => {
+  stubFetch({
+    '/v5/stoptimes': stopTimesPayload(NOW, [
+      { minutes: 3, routeId: 'X05B', shortName: '05B' },
+      { minutes: 4, routeId: 'X089', shortName: '089' },
+    ]),
+  });
+  const routes = (await stopTimes('70042')).map((departure) => departure.route);
+  assert.deepEqual(routes, ['05B', '089']);
 });
 
 test('headsigns lose the route they repeat', () => {

@@ -270,7 +270,16 @@ test('a refresh tick finding the previous one still running reads nothing', asyn
     clearPollSchedule();
     await refreshCreatedDevices(gladys, config);
     assert.equal(sent, 1);
-    answer(new Response(alertsFeed([]), { status: 200 }));
+    // One trip (elsewhere): a feed without any trip would ask the timetable.
+    const trip = { trip: { tripId: 'T9' }, stopTimeUpdates: [{ stopId: '30945' }] };
+    answer(
+      new Response(
+        encodeFeed({ timestamp: Math.floor(Date.now() / 1000), entities: [{ tripUpdate: trip }] }),
+        {
+          status: 200,
+        },
+      ),
+    );
     await first;
   } finally {
     globalThis.fetch = realFetch;

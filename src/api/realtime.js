@@ -36,7 +36,7 @@ import { stopPlatformId } from '../config.js';
 import { readFloorMs } from '../devices/pollSchedule.js';
 import { NETWORK } from '../network.js';
 import { normalizeRoute, routeLabel, stopByCode } from './stops.js';
-import { knownStop, tidyHeadsign } from './transitous.js';
+import { knownStop, scheduleExpects, tidyHeadsign } from './transitous.js';
 
 const logger = createLogger({ name: 'realtime' });
 
@@ -84,6 +84,30 @@ export const MISSING_KEY_MESSAGE = {
 };
 
 /**
+ * A feed no longer published at its address (404, 410).
+ * @param {string} feed
+ * @param {{ en: string, fr: string }} [next] when the next try is, in both languages
+ */
+function withdrawnMessage(feed, next = { en: '', fr: '' }) {
+  return {
+    en: `The ${NETWORK.operator} ${feed} file is no longer published at its address (withdrawn or moved?): see the open data page ${NETWORK.realtime?.portal}.${next.en}`,
+    fr: `Le fichier ${feed} de ${NETWORK.operator} n’est plus publié à son adresse (retiré ou déplacé ?) : voir la page open data ${NETWORK.realtime?.portal}.${next.fr}`,
+  };
+}
+
+/**
+ * An open feed refusing the integration (403: an anti-robot wall, or a block).
+ * @param {string} feed
+ * @param {{ en: string, fr: string }} [next] when the next try is, in both languages
+ */
+function refusedMessage(feed, next = { en: '', fr: '' }) {
+  return {
+    en: `${NETWORK.operator} refuses to serve the ${feed} feed to this integration (access blocked?).${next.en}`,
+    fr: `${NETWORK.operator} refuse de servir le flux ${feed} à cette intégration (accès bloqué ?).${next.fr}`,
+  };
+}
+
+/**
  * Turn a refused request into a RealtimeApiError carrying what to do about it.
  * The body is matched loosely and never echoed whole: it is the operator's,
  * not ours.
@@ -106,6 +130,18 @@ export function realtimeErrorFor(status, body, feed) {
         en: `The quota of your ${KEY.en} is used up. Raise the refresh intervals.`,
         fr: `Le quota de votre ${KEY.fr} est épuisé. Augmentez les intervalles de rafraîchissement.`,
       },
+    });
+  }
+  if (status === 404 || status === 410) {
+    return new RealtimeApiError(`${message} (withdrawn)`, {
+      status,
+      userMessage: withdrawnMessage(feed),
+    });
+  }
+  if (!keyed && status === 403) {
+    return new RealtimeApiError(`${message} (refused)`, {
+      status,
+      userMessage: refusedMessage(feed),
     });
   }
   if (status === 429) {
@@ -138,7 +174,7 @@ export function realtimeErrorFor(status, body, feed) {
  * @param {string} accept the media type asked for
  * @returns {Promise<Response>} an OK response
  */
-async function get(config, url, feed, accept) {
+async function get(config, url, feed, accept, extraHeaders = {}) {
   if (!config.api_key && !NETWORK.realtime.keyless) {
     throw new RealtimeApiError('No API key configured', { userMessage: MISSING_KEY_MESSAGE });
   }
@@ -146,16 +182,28 @@ async function get(config, url, feed, accept) {
   let response;
   try {
     response = await request(authorized.url, {
-      headers: { ...authorized.headers, Accept: accept },
+      headers: { ...authorized.headers, ...extraHeaders, Accept: accept },
+      // An open feed may be withdrawn (404, 410) or walled off (403): paused.
+      withdrawnPauses: Boolean(NETWORK.realtime.keyless),
     });
   } catch (err) {
     if (err instanceof SourcePausedError) {
       const minutes = Math.max(1, Math.ceil(err.retryInMs / 60_000));
+      const next = {
+        en: ` Next try in ${minutes} min.`,
+        fr: ` Prochain essai dans ${minutes} min.`,
+      };
+      const userMessage =
+        err.status === 404 || err.status === 410
+          ? withdrawnMessage(feed, next)
+          : err.status === 403 && NETWORK.realtime.keyless
+            ? refusedMessage(feed, next)
+            : {
+                en: `${NETWORK.operator} did not answer well lately: next try in ${minutes} min.`,
+                fr: `${NETWORK.operator} a mal répondu ces derniers temps : prochain essai dans ${minutes} min.`,
+              };
       throw new RealtimeApiError(`${NETWORK.operator} ${feed} feed: ${err.message}`, {
-        userMessage: {
-          en: `${NETWORK.operator} did not answer well lately: next try in ${minutes} min.`,
-          fr: `${NETWORK.operator} a mal répondu ces derniers temps : prochain essai dans ${minutes} min.`,
-        },
+        userMessage,
       });
     }
     // A network error message may quote the URL, and the URL may hold the key.
@@ -163,6 +211,8 @@ async function get(config, url, feed, accept) {
       `${NETWORK.operator} ${feed} feed unreachable: ${redact(err.message, config.api_key)}`,
     );
   }
+  // Not modified since the copy kept (`readFeed`): the caller serves it.
+  if (response.status === 304 && extraHeaders['If-Modified-Since']) return response;
   if (!response.ok) {
     const body = await readBodyText(response, MAX_ERROR_BODY_BYTES).catch(() => '');
     throw realtimeErrorFor(response.status, body, feed);
@@ -179,6 +229,10 @@ async function get(config, url, feed, accept) {
  * @returns {Promise<Uint8Array>}
  */
 export async function readFeed(config, url, feed) {
+  // The Rome server sends neither gzip nor ETag, but answers 304 to
+  // If-Modified-Since: a file not rebuilt since the last read costs a few
+  // bytes instead of 300 KB.
+  const kept = lastFeeds.get(url);
   // ETS answers 406 to a strict application/x-protobuf: its feeds are served
   // as application/protocol-buffer. A network may name its own type first
   // (Adelaide's gateway answers the protobuf base64-encoded, as JSON, to
@@ -188,7 +242,12 @@ export async function readFeed(config, url, feed) {
     url,
     feed,
     NETWORK.realtime.accept ?? 'application/x-protobuf, application/octet-stream;q=0.9, */*;q=0.8',
+    kept ? { 'If-Modified-Since': kept.lastModified } : {},
   );
+  if (response.status === 304) {
+    await response.body?.cancel().catch(() => {});
+    return kept.body;
+  }
   // A JSON answer is never a protobuf feed (a gateway's base64 form): say so
   // rather than "unsupported wire type".
   if (/json/i.test(response.headers.get('content-type') ?? '')) {
@@ -207,19 +266,50 @@ export async function readFeed(config, url, feed) {
   // GTFS-Realtime feed never starts with "<" (field 7, wire type 4, is not
   // a FeedMessage field), a page always does.
   if (startsWithMarkup(body)) throw webPageError(feed);
+  const lastModified = response.headers.get('last-modified') ?? '';
+  // An HTTP date, nothing else, is sent back ("Sun, 20 Dec 2026 05:30:11 GMT").
+  if (/^[A-Za-z]{3}, [0-9A-Za-z :]{1,40} GMT$/.test(lastModified)) {
+    lastFeeds.set(url, { lastModified, body });
+  } else {
+    lastFeeds.delete(url);
+  }
   return body;
 }
 
 /**
- * Whether a body starts, after blanks, with "<": a web page, never a feed.
+ * The last body of each feed with its Last-Modified, for a conditional read
+ * (`readFeed`): one per feed URL, so two at most.
+ * @type {Map<string, { lastModified: string, body: Uint8Array }>}
+ */
+const lastFeeds = new Map();
+
+/**
+ * Whether a body starts, after a byte order mark and blanks, with a tag ("<"
+ * then a letter, "!", "?" or "/"): a web page, never a feed. Every
+ * FeedMessage starts with 0x0a (its header, field 1), skipped here as a line
+ * feed; a header 60 bytes long then reads "\n<" (0a 3c), but is followed by
+ * a header field (0x0a, 0x10, 0x18…), never by a letter.
  * @param {Uint8Array} body
  */
 export function startsWithMarkup(body) {
-  for (const byte of body.subarray(0, 64)) {
+  const start = body[0] === 0xef && body[1] === 0xbb && body[2] === 0xbf ? 3 : 0;
+  for (let at = start; at < Math.min(body.length, start + 64); at += 1) {
+    const byte = body[at];
     if (byte === 0x20 || byte === 0x09 || byte === 0x0a || byte === 0x0d) continue;
-    return byte === 0x3c;
+    return byte === 0x3c && isTagStart(body[at + 1]);
   }
   return false;
+}
+
+/** "<" then this byte opens a tag: a letter, "!", "?" or "/". @param {number | undefined} byte */
+function isTagStart(byte) {
+  return (
+    (byte >= 0x41 && byte <= 0x5a) ||
+    (byte >= 0x61 && byte <= 0x7a) ||
+    byte === 0x21 ||
+    byte === 0x3f ||
+    byte === 0x2f
+  );
 }
 
 /**
@@ -311,6 +401,8 @@ export function setPolledStops(stops) {
 /** Forget the cached feed (configuration change, tests). */
 export function clearRealtimeCache() {
   stopFeeds.clear();
+  lastFeeds.clear();
+  serviceAnswer = null;
   feedCache = null;
   feedInFlight = null;
   staleFeedReported = false;
@@ -370,8 +462,58 @@ async function readTripUpdates(config, stopIds, { now, mono }) {
   // blank.
   if (buffer.length === 0) throw new GtfsRealtimeDecodeError('empty feed');
   const entry = { at: now, mono, apiKey: config.api_key, buffer, decoded: new Map() };
-  decodedFor(entry, stopIds);
+  // A feed of the whole network without a single trip, while the timetable
+  // expects departures, is a feed whose source failed (the satellite
+  // tracking of the vehicles, which the open data page warns about), not a
+  // network at rest: never "no departure" at every stop. The last good read
+  // stands in for 5 minutes, then the devices show the outage. When the
+  // timetable expects nothing within the hour (a network that stops at
+  // night), the empty feed is true: "no departure" is right.
+  if (decodedFor(entry, stopIds).tripCount === 0 && (await serviceExpected(now, mono))) {
+    throw emptyFeedError();
+  }
   return entry;
+}
+
+/** How far ahead the timetable is asked whether something runs. */
+export const SERVICE_WINDOW_MS = 60 * 60_000;
+/** How long the timetable's answer stands (monotonic clock). */
+export const SERVICE_ANSWER_MS = 10 * 60_000;
+/** @type {{ mono: number, expected: boolean } | null} */
+let serviceAnswer = null;
+
+/**
+ * Whether the timetable expects departures within the hour, at the
+ * network's probe station (`NETWORK.realtime.serviceProbe`). Asked only when
+ * a feed comes without any trip; an answer stands 10 minutes. No probe, or
+ * Transitous unable to tell: expected (an empty feed stays doubtful).
+ * @param {number} now wall clock, ms
+ * @param {number} mono monotonic clock, ms
+ */
+async function serviceExpected(now, mono) {
+  const probe = NETWORK.realtime.serviceProbe;
+  if (!probe) return true;
+  if (serviceAnswer && mono - serviceAnswer.mono < SERVICE_ANSWER_MS) {
+    return serviceAnswer.expected;
+  }
+  try {
+    const expected = await scheduleExpects(probe, { now, windowMs: SERVICE_WINDOW_MS });
+    serviceAnswer = { mono, expected };
+    return expected;
+  } catch (err) {
+    logger.debug(`TripUpdates without any trip, timetable unknown: ${err.message}`);
+    return true;
+  }
+}
+
+/** A TripUpdates feed without any trip: a failed read, with its cause. */
+function emptyFeedError() {
+  const err = new GtfsRealtimeDecodeError('feed without any trip');
+  err.userMessage = {
+    en: `The ${NETWORK.operator} real-time feed lists no vehicle at all (tracking down?): no departure is shown.`,
+    fr: `Le flux temps réel ${NETWORK.operator} ne contient aucun véhicule (suivi en panne ?) : aucun passage n’est affiché.`,
+  };
+  return err;
 }
 
 /**

@@ -135,6 +135,27 @@ test('the feed names, in capitals, read in mixed case; acronyms and small words 
   assert.equal(stopByCode('30945').name, 'Pza Venezia');
 });
 
+test('stops out of service are left out of the table; double spaces are one', () => {
+  const keep = (name) => NETWORK.gtfs.keepStop({ stop_name: name });
+  assert.equal(keep('CASSIA/PARETO/NON ATTIVA'), false);
+  assert.equal(keep('OTTAVIANO (MA) - TEMPORANEAMENTE SOPPRESSA'), false);
+  assert.equal(keep('GIUSTINIANA/VALLE MURICANA - TEMPORANEAMENTE SOPPR'), false);
+  assert.equal(keep('VIGNE/CHIUSDINO'), true);
+  assert.equal(keep('ATTIVA'), true);
+  // The shipped table, as update-stops writes it now.
+  const names = JSON.parse(
+    readFileSync(new URL('../gtfs/stops.json', import.meta.url), 'utf8'),
+  ).stops.map((stop) => stop[1]);
+  assert.ok(names.length > 8000);
+  assert.deepEqual(
+    names.filter((name) => /non attiva|temporaneamente soppr|\s{2}/i.test(name)),
+    [],
+  );
+  assert.equal(stopByCode('70213'), null);
+  assert.equal(tidyName("UNIVERSITA'  LA SAPIENZA"), "Universita' La Sapienza");
+  assert.equal(tidyName('Acqua  Acetosa'), 'Acqua Acetosa');
+});
+
 test('the CSV parser handles quotes, commas in fields and a byte order mark', () => {
   const rows = parseCsv('﻿stop_id,stop_name\r\n1,"Main St, ""North"""\n2,Plain\n');
   assert.deepEqual(rows, [

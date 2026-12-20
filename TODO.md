@@ -59,7 +59,7 @@
   Metrebus, Muoversi a Roma) in the manifest texts and the network names.
   Cover: the generated card of the sisters, without logo nor text. The
   repository name stays `gladys-rome-transit`.
-- **Stop codes = stop_ids** (8,348, 3 to 5 digits; the metro stations have
+- **Stop codes = stop_ids** (8,332 after review r1, M7; 3 to 5 digits; the metro stations have
   letters: `AD12` = Termini on line A). No padding (`stopCodeDigits: null`):
   "05000" and "5000" are not merged. A code typed in lower case is the code
   in capitals. Live check 2026-12-20: 3,664 of 3,664 stop time updates named
@@ -107,6 +107,58 @@
 - **No `keywords`** in the manifest; category `transport`; `countries: ["IT"]`
   with `gladys_version: ">=5.3.0"`.
 
+- **Review r1 (2026-12-20)**, each fix locked by a test and a mutant
+  (`scripts/mutants.json`, names "r1 …"):
+  - **I1, tram variants**: a line's route_ids are its own plus the variants
+    of `gtfs/routes.json` (`NETWORK.lineRouteVariant`: the line number then
+    letters only), read from the table, not listed: tram 2 = 2, 2BUS; 3 = 3,
+    3L, 3NAV; 8 = 8, 8BUS; 14 = 14, 14L, 14NAV; 19 = 19, 19BUS, 19L, 19NAV;
+    5 alone. "20L" (bus 20) and "03" (bus) stay out. A test lists these real
+    ids literally (kills M5: `routeIds ['41']`). Docs say what a line covers.
+  - **I2, a fresh feed without any trip**: `decodeTripUpdates` counts every
+    trip update of the feed (deleted ones out); zero is a doubtful read
+    (`GtfsRealtimeDecodeError` with a user message: last good read 5 min,
+    then the outage) **only when the timetable expects departures within the
+    hour** (coordinator's rule: a network at rest at night is "no
+    departure"). The timetable asked: Transitous at Termini 05000
+    (`NETWORK.realtime.serviceProbe`), any platform and route of the group,
+    one request only when the feed comes empty, answer kept 10 minutes;
+    Transitous unable to tell = expected (doubtful). Checked live
+    2026-12-20: Termini lists night buses at 02:30 and 04:00 Rome time
+    (n5, n11, n46, nMB, nMB1, n543), so in Rome an empty feed is doubtful at
+    any hour. Tested both ways (expected: failed read; nothing within the hour
+    or only in 90 min: `[]`).
+  - **M1**: a schedule-only stop (metro) asks Transitous `n=30` (the
+    station answers for its platforms: 10 gave 2-3 per platform); others 10.
+    The labels stay the GTFS short names (MEA, MEB1): cosmetic, not changed.
+  - **M2**: `TransitousError` carries a bilingual message naming Transitous
+    (metro timetable), shown by the outage status instead of "Rome GTFS".
+  - **M3**: the open feeds (`withdrawnPauses`, realtime only, never
+    Transitous where a 404 is one unknown stop) pause on 403 like a 429, and
+    on 404/410 for 10 min doubling to 1 h; the cause (status) is kept with the
+    pause (also in /data) so the paused reads still say "withdrawn" or
+    "refused". Troubleshooting rows added.
+  - **M4**: `startsWithMarkup` skips a byte order mark and asks for "<" then a
+    letter, "!", "?" or "/": a FeedMessage header 60 bytes long (`0a 3c` then a
+    header field) is not a page; a page after blanks still is.
+  - **M6, volume**: 267-347 KB a read, no gzip nor ETag, ~0.4-0.5 GB a day.
+    Reduced where the server allows: `If-Modified-Since` with the last
+    `Last-Modified` (validated as an HTTP date), 304 serves the copy kept
+    (one per feed). Little saved at a 60 s interval (the file moves every
+    60-90 s), more on the alerts and with longer intervals. No slower night
+    cadence: it would delay real departures (night buses), and the interval
+    is the user's. The volume is said in the docs.
+  - **M7**: `keepStop` drops the names "Non Attiva" / "Temporaneamente
+    Soppr(essa)" (16 stops); `tidyName` folds double spaces. The shipped
+    table was filtered in place with the same functions (the 68.6 MB archive
+    not downloaded again): same rows, 8,348 → 8,332.
+  - **M8**: the Transitous fallback label keeps the zeros.
+  - **M9, alerts at night**: not measured (session from 05:17 UTC). The
+    threshold stays 20 min; if the file is not rebuilt at night, the lines
+    read "Unknown" with the cause, then the outage: honest, never "Normal".
+    To measure one night (Last-Modified between 01:00 and 04:00 UTC) before
+    the release.
+
 ## Open questions for Louis
 
 - Metro on the lines device: left out (no metro alert seen in the feed on
@@ -117,6 +169,8 @@
 
 - Mutants: `scripts/mutants.json` (the shared ones and the Rome additions).
   Run them again after a change of a guard.
+- Before the release: read the alerts Last-Modified once between 01:00 and
+  04:00 UTC (review r1, M9); raise `alertsStaleSeconds` if not rebuilt.
 - Not verified: a full day of polling against the live feeds (rush hour,
   night buses, the metro at midday: re-check that no metro trip ever comes in
   the TripUpdates); an alert naming a tram with a real disruption effect.

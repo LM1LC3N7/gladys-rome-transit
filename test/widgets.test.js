@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { validateWidgetContent } from '@gladysassistant/integration-sdk';
 import { createFakeGladys } from './helpers/fakeGladys.js';
 import { restoreFetch, stubFetch } from './helpers/stubFetch.js';
+import { clearPauses } from '../src/api/http.js';
 import { alertsFeed, lineAlert } from './helpers/fixtures.js';
 import { encodeFeed } from './helpers/gtfsRealtimeEncoder.js';
 import { normalizeConfig } from '../src/config.js';
@@ -89,8 +90,10 @@ test('failures become a card that says what is wrong', async () => {
     config,
   });
   assertValid(refused);
-  // An open feed: nothing about a key.
-  assert.match(refused.components[0].text.en, /could not be read right now/);
+  // An open feed: nothing about a key; the refusal said (review r1, M3).
+  assert.match(refused.components[0].text.en, /refuses to serve the TripUpdates feed/);
+  assert.doesNotMatch(refused.components[0].text.en, /key/);
+  clearPauses();
 
   const unset = await WIDGETS.departures(createFakeGladys(), { settings: {}, config });
   assertValid(unset);
