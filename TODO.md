@@ -201,9 +201,19 @@
 ## Next patch
 
 - **The site answers a bot check** (2026-12-31): HTTP 504 from 06:07 UTC, then, at 08:53, a
-  302 of the feeds to `validate.perfdrive.com` (HTTP 477) for a plain client of the
-  development machine. Not bypassed. To check from a home: if it lasts, the module reads no
-  feed any more (a failed read, then 999 and the cause in the status line).
+  302 of the feeds to `validate.perfdrive.com` (HTTP 477), and 504 again at 10:19, for a
+  plain client of the development machine. Not bypassed: a refusal, the timetable takes
+  over. To check from a home. If it lasts, ask Roma Mobilità for an access.
+- **The timetable of the metro ends on 2026-12-31** (2027-01-01 for the C) in the archive of
+  2026-12-30, with 29 other lines: 455 stops read "unknown" on January 1 until the archive is
+  renewed. Run `update-stops` once it is.
+- **Not told apart**: a route filter on a line at its end, at a stop where others go on, reads
+  "no departure"; so do the 124 stops whose timetable has a gap from January 1 to 5 (a
+  later departure exists: nothing says whether the gap is real).
+- **A bus gone early under another trip_id** than the timetable's (review, minor 1) may come
+  back as "~" until its planned time, and **a late bus at a stop its trip does not list**
+  (minor 3) leaves the list at its planned time: no simple rule without hiding real buses.
+- A trip cancelled before the feed went down comes back as "~" while it is down.
 
 - Measure the rebuild of the alerts at night (M9, 01:00-04:00 UTC): the reads of
   2026-12-31 held the trip updates only.

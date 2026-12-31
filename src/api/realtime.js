@@ -19,6 +19,7 @@
 
 import { createLogger } from '@gladysassistant/integration-sdk';
 import {
+  ForeignRedirectError,
   MAX_ERROR_BODY_BYTES,
   readBody,
   readBodyJson,
@@ -84,12 +85,12 @@ export class DeadFeedError extends RealtimeApiError {
         userMessage:
           minutes === null
             ? {
-                en: `The ${NETWORK.operator} real-time feed is not dated: no departure is shown.`,
-                fr: `Le flux temps réel de ${NETWORK.operator} n’est pas daté : aucun passage n’est affiché.`,
+                en: `The ${NETWORK.operator} real-time feed is not dated: it is not used.`,
+                fr: `Le flux temps réel de ${NETWORK.operator} n’est pas daté : il n’est pas utilisé.`,
               }
             : {
-                en: `The ${NETWORK.operator} real-time feed has not been updated for ${minutes} min: no departure is shown.`,
-                fr: `Le flux temps réel de ${NETWORK.operator} n’est plus mis à jour depuis ${minutes} min : aucun passage n’est affiché.`,
+                en: `The ${NETWORK.operator} real-time feed has not been updated for ${minutes} min: it is not used.`,
+                fr: `Le flux temps réel de ${NETWORK.operator} n’est plus mis à jour depuis ${minutes} min : il n’est pas utilisé.`,
               },
       },
     );
@@ -137,8 +138,10 @@ export function realtimeErrorFor(status, body, feed) {
     });
   }
   // An open feed refused: access restricted by the agency (its terms
-  // allow it), never a key to check.
-  if (!keyed && (status === 401 || status === 403)) {
+  // allow it), or a wall against robots, which answers with a status of its own
+  // (477, 2026-12-31). Never a key to check. Not the ones that say something else:
+  // 404 and 410 (gone), 408 (a request too slow).
+  if (!keyed && status >= 400 && status < 500 && ![404, 408, 410].includes(status)) {
     return new RealtimeApiError(`${message} (open feed refused)`, {
       status,
       userMessage: FEED_REFUSED_MESSAGE,
@@ -161,19 +164,25 @@ export function realtimeErrorFor(status, body, feed) {
       userMessage: FEED_GONE_MESSAGE,
     });
   }
-  return new RealtimeApiError(message, { status });
+  return new RealtimeApiError(message, { status, userMessage: NOT_ANSWERING_MESSAGE });
 }
+
+/** What the user reads when the server fails (5xx) or cannot be reached. */
+export const NOT_ANSWERING_MESSAGE = {
+  en: `${NETWORK.operator} is not answering right now: a later refresh will try again.`,
+  fr: `${NETWORK.operator} ne répond pas pour l’instant : un prochain rafraîchissement réessaiera.`,
+};
 
 /** What the user reads when a feed is withdrawn or moved. */
 export const FEED_GONE_MESSAGE = {
-  en: `The ${NETWORK.operator} open data feed is gone (withdrawn or moved): no departure nor status can be read. Check the open data page (${NETWORK.realtime?.portal}) and the updates of this integration.`,
-  fr: `Le flux de données ouvertes de ${NETWORK.operator} a disparu (retiré ou déplacé) : aucun passage ni état ne peut être lu. Consultez la page des données ouvertes (${NETWORK.realtime?.portal}) et les mises à jour de cette intégration.`,
+  en: `The ${NETWORK.operator} open data feed is gone (withdrawn or moved): neither the real time nor the line status can be read. Check the open data page (${NETWORK.realtime?.portal}) and the updates of this integration.`,
+  fr: `Le flux de données ouvertes de ${NETWORK.operator} a disparu (retiré ou déplacé) : ni le temps réel ni l’état des lignes ne peuvent être lus. Consultez la page des données ouvertes (${NETWORK.realtime?.portal}) et les mises à jour de cette intégration.`,
 };
 
-/** What the user reads when an open feed is refused (401, 403). */
+/** What the user reads when an open feed is refused (a 4xx, a redirect to another host). */
 export const FEED_REFUSED_MESSAGE = {
-  en: `The ${NETWORK.operator} open data server refuses the feed (access restricted or withdrawn): no departure nor status can be read. Check the open data page (${NETWORK.realtime?.portal}) and the updates of this integration.`,
-  fr: `Le serveur de données ouvertes de ${NETWORK.operator} refuse le flux (accès restreint ou retiré) : aucun passage ni état ne peut être lu. Consultez la page des données ouvertes (${NETWORK.realtime?.portal}) et les mises à jour de cette intégration.`,
+  en: `The transit network refuses access to its real-time data (${NETWORK.operator}): automatic requests blocked, or access restricted. Nothing to change on your side: the integration tries again about once an hour.`,
+  fr: `Le réseau de transport refuse l’accès à ses données en temps réel (${NETWORK.operator}) : requêtes automatiques bloquées ou accès restreint. Rien à régler chez vous : l’intégration réessaie environ une fois par heure.`,
 };
 
 /** The message of each "gone" reason of src/api/http.js `recordGone`. */
@@ -229,6 +238,16 @@ async function get(config, url, feed, accept) {
         userMessage: GONE_MESSAGES[err.gone],
       });
     }
+    // Sent to the check page of a wall: refused, whatever that page would answer.
+    if (err instanceof ForeignRedirectError) {
+      throw gone(
+        authorized.url,
+        'refused',
+        new RealtimeApiError(`${NETWORK.operator} ${feed} feed: ${err.message} (refused)`, {
+          userMessage: FEED_REFUSED_MESSAGE,
+        }),
+      );
+    }
     if (err instanceof TooManyRedirectsError) {
       throw gone(
         authorized.url,
@@ -250,6 +269,7 @@ async function get(config, url, feed, accept) {
     // A network error message may quote the URL, and the URL may hold the key.
     throw new RealtimeApiError(
       `${NETWORK.operator} ${feed} feed unreachable: ${redact(err.message, config.api_key)}`,
+      { userMessage: NOT_ANSWERING_MESSAGE },
     );
   }
   if (!response.ok) {
@@ -406,7 +426,8 @@ function watchedStopIds(stops) {
  * short or empty. The Calgary open data portal publishes such a file for 30 s
  * to a minute or more, now and then (2026-10), while it rewrites it; the times
  * of the feed are absolute, so a reading of a few minutes still gives the
- * right waits.
+ * right waits. With `NETWORK.realtime.timetableBackup`, it stands in for a read that
+ * fails in any way: one timeout must not turn the tracked buses into scheduled ones.
  */
 export const STALE_FEED_MAX_MS = 5 * 60_000;
 
@@ -543,7 +564,7 @@ export async function getTripUpdates(
     return decodedFor(await promise, stopIds);
   } catch (err) {
     if (
-      err instanceof GtfsRealtimeDecodeError &&
+      (err instanceof GtfsRealtimeDecodeError || (NETWORK.realtime.timetableBackup && !fresh)) &&
       lastGood &&
       mono - lastGood.mono < STALE_FEED_MAX_MS
     ) {

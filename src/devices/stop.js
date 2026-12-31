@@ -64,6 +64,8 @@ const LABELS = {
     summary: 'Next departures',
     none: 'No upcoming departure',
     incomplete: 'incomplete list',
+    noneScheduled: 'No scheduled departure',
+    realtimeDown: 'real time unavailable',
     stop: 'stop',
   },
   fr: {
@@ -72,20 +74,30 @@ const LABELS = {
     summary: 'Prochains passages',
     none: 'Aucun passage à venir',
     incomplete: 'liste incomplète',
+    noneScheduled: 'Aucun passage prévu',
+    realtimeDown: 'temps réel indisponible',
     stop: 'arrêt',
   },
 };
 
 /**
  * One-line board: "99 3 min · 99 11 min · 14 14 min". A scheduled time (no
- * real-time tracking) carries a "~", and a list that may miss departures says so.
+ * real-time tracking) carries a "~", and a list that may miss departures, or has the
+ * timetable only for want of the feed, says so.
  * @param {{ route: string, minutes: number, realtime?: boolean }[]} departures
  * @param {string} language
  * @param {unknown} [incomplete] truthy when the list may miss departures
+ * @param {unknown} [realtimeDown] truthy when the feed could not be read
  */
-export function formatSummary(departures, language = 'fr', incomplete = null) {
+export function formatSummary(
+  departures,
+  language = 'fr',
+  incomplete = null,
+  realtimeDown = undefined,
+) {
+  const labels = LABELS[language];
   if (departures.length === 0) {
-    return LABELS[language].none;
+    return realtimeDown ? `${labels.noneScheduled} (${labels.realtimeDown})` : labels.none;
   }
   const board = departures
     .map(
@@ -93,7 +105,9 @@ export function formatSummary(departures, language = 'fr', incomplete = null) {
         `${shownRoute(departure)} ${departure.realtime === false ? '~' : ''}${departure.minutes} min`,
     )
     .join(' · ');
-  return incomplete ? `${board} (${LABELS[language].incomplete})` : board;
+  const notes = [realtimeDown && labels.realtimeDown, incomplete && labels.incomplete];
+  const said = notes.filter(Boolean).join(', ');
+  return said ? `${board} (${said})` : board;
 }
 
 /** What every stop device name starts with, so that a list of devices mixing
@@ -251,7 +265,7 @@ export function createStopBlueprint(stop) {
      * The upcoming departures of the stop, soonest first, route filter
      * applied. Shared by the poll, the dashboard widget and the scene action,
      * so the three always agree on what "the next bus" is.
-     * @returns {Promise<{ departures: object[], incomplete: { en: string, fr: string } | null }>}
+     * @returns {ReturnType<typeof fetchBoard>}
      */
     read(config) {
       if (!stopByCode(stop.id)) {
@@ -302,7 +316,7 @@ export function createStopBlueprint(stop) {
     async onPoll(gladys, config) {
       const ids = gladys.externalIds(DEVICE_TYPE, platformId);
       const board = await this.read(config);
-      const { departures, incomplete } = board;
+      const { departures, incomplete, realtimeDown } = board;
 
       logger.info(`Stop ${platformId}: ${departures.length} departure(s) upcoming`);
 
@@ -313,6 +327,7 @@ export function createStopBlueprint(stop) {
             departures.slice(0, config.max_departures),
             config.language,
             incomplete,
+            realtimeDown,
           ),
         },
       ];

@@ -194,11 +194,11 @@ test('get_next_departures: "none" is an answer, "unknown" a failure', async () =
   });
   // The timetable down: a bus of another route does not answer for this one.
   serve([tracked('A', 90)], down);
-  await assert.rejects(nextDepartures('2'), { message: TIMETABLE_MISSING.partial.en });
+  await assert.rejects(nextDepartures('2'), { message: TIMETABLE_MISSING.partial.fr });
   assert.equal((await nextDepartures('40')).summary, '40 1 min (liste incomplète)');
   // A departure without a route may be the one asked for.
   serve([], [{ minutes: 9.9, routeId: '99999', shortName: '' }]);
-  await assert.rejects(nextDepartures('2'), { message: ROUTES_MISSING.partial.en });
+  await assert.rejects(nextDepartures('2'), { message: ROUTES_MISSING.partial.fr });
   const any = await nextDepartures('');
   assert.deepEqual([any.count, any.route, any.summary], [1, '?', '? ~9 min']);
 });

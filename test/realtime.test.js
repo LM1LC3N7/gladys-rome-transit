@@ -3,7 +3,7 @@
 // stop table mapping, the refusals.
 // -----------------------------------------------------------------------------
 
-import { test, beforeEach, afterEach } from 'node:test';
+import { test, before, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeConfig } from '../src/config.js';
 import {
@@ -14,6 +14,7 @@ import {
   FUTURE_TOLERANCE_SECONDS,
   getTripUpdates,
   looksLikeDocument,
+  NOT_ANSWERING_MESSAGE,
   realtimeErrorFor,
   RealtimeApiError,
   redact,
@@ -93,6 +94,12 @@ const fetchDepartures = async (...args) => (await fetchBoard(...args)).departure
 
 /** The requests to the operator (the others ask for the timetable). */
 const feedReads = (calls) => calls.filter(({ url }) => url.includes(FEED));
+
+// What the sisters do without the feed: an error. Rome goes on with the timetable
+// (test/wall.test.js).
+before(() => {
+  NETWORK.realtime.timetableBackup = undefined;
+});
 
 beforeEach(() => {
   clearRealtimeCache();
@@ -180,6 +187,14 @@ test('a feed served cut short or empty: the last good read stands in a while', a
     2,
   );
 
+  // A server error is no rewriting: without the timetable behind the feed, it shows.
+  served = { status: 404 };
+  await assert.rejects(
+    fetchDepartures(config, stop, { now: NOW_MS + 180_000, mono: NOW_MS + 180_000 }),
+    RealtimeApiError,
+  );
+  served = new Uint8Array(0);
+
   // Too old to stand in: the failure shows.
   await assert.rejects(
     fetchDepartures(config, stop, {
@@ -209,7 +224,7 @@ test('an open feed refused is not about a key: access restricted, said as such',
     },
   );
   assert.deepEqual(realtimeErrorFor(401, '', 'x').userMessage, FEED_REFUSED_MESSAGE);
-  assert.equal(realtimeErrorFor(503, 'Service Unavailable', 'x').userMessage, undefined);
+  assert.equal(realtimeErrorFor(503, 'Down', 'x').userMessage, NOT_ANSWERING_MESSAGE);
 });
 
 test('a withdrawn feed (404, 410, a web page) says so, never an empty board', async () => {
@@ -331,29 +346,13 @@ test('a network error is reported, and a key would be redacted', async () => {
   };
   await assert.rejects(
     fetchDepartures(config, config.watched.stops[0], { now: NOW_MS, mono: NOW_MS }),
-    (err) => err instanceof RealtimeApiError && /unreachable/.test(err.message),
+    (err) =>
+      err instanceof RealtimeApiError &&
+      err.userMessage === NOT_ANSWERING_MESSAGE &&
+      /unreachable/.test(err.message),
   );
   assert.equal(redact('a k3y b k3y', 'k3y'), 'a *** b ***');
   assert.equal(redact('text', ''), 'text');
-});
-
-test('a bot check in place of the feed is a failed read, never "no departure"', async () => {
-  // 2026-12-31, 08:53 UTC: every file of the site sent to a check on another host, HTTP 477.
-  for (const check of [
-    { status: 477, body: '<html>check</html>' },
-    { status: 200, body: '<html>check</html>' },
-  ]) {
-    clearRealtimeCache();
-    stubFetch({
-      [FEED]: { status: 302, body: '', headers: { location: 'https://check.example/?a=1' } },
-      'https://check.example/': check,
-      '/v5/stoptimes': stopTimesPayload(NOW_MS, []),
-    });
-    await assert.rejects(
-      fetchBoard(config, config.watched.stops[0], { now: NOW_MS, mono: 0 }),
-      RealtimeApiError,
-    );
-  }
 });
 
 test('a trip on a detour, listed twice, is one departure with its route', async () => {

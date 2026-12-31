@@ -59,7 +59,7 @@ test('a bus the feed does not announce yet is on the board, as scheduled', async
   );
 });
 
-test('a tracked trip shows once, its delay told by the timetable, the others scheduled', async () => {
+test('a tracked trip shows once, its delay told by the timetable, the others scheduled', async (t) => {
   const board = await boardAt(
     [trip('A', [call(14)]), trip('E', [call(18)])],
     [
@@ -78,8 +78,19 @@ test('a tracked trip shows once, its delay told by the timetable, the others sch
     [0, 240, -420, 0],
   );
   // The delay of the feed wins when it gives one; without either, none is told.
-  const own = await boardAt([trip('A', [call(14, { delay: 1 })])], [{ minutes: 10, tripId: 'A' }]);
-  assert.equal(own.departures[0].delaySeconds, 60);
+  const delayed = async (delay) =>
+    (await boardAt([trip('A', [call(14, { delay })])], [{ minutes: 10, tripId: 'A' }]))
+      .departures[0].delaySeconds;
+  assert.equal(await delayed(4.9), 294);
+  assert.equal(await delayed(3), 180);
+  // A wrong one, when the network has some (Rome): the planned time tells better.
+  assert.equal(await delayed(5.1), 240);
+  assert.equal(await delayed(-1440), 240);
+  t.after(() => {
+    NETWORK.realtime.wrongDelays = true;
+  });
+  NETWORK.realtime.wrongDelays = undefined;
+  assert.equal(await delayed(1), 60);
   const alone = await boardAt([trip('A', [call(14)])], [{ minutes: 300, tripId: 'Z' }]);
   assert.equal(alone.departures[0].delaySeconds, undefined);
 });
@@ -870,17 +881,70 @@ test('nothing at the stop, the timetable known elsewhere: that is "no departure"
       NOW_MS,
       url.includes(`_${landmarkId}&`) ? [{ minutes: busy, stopId: landmarkId }] : [],
     );
-  const board = await boardAt([], answers(20), { stop: '80725' });
+  const board = await boardAt([], answers(20), { stop: '05000' });
   assert.deepEqual(board, { departures: [], incomplete: null });
   // The landmark has nothing in the hours ahead either: the timetable is over.
-  await assert.rejects(boardAt([], answers(1200), { stop: '80725' }), unknown(TIMETABLE_OUTDATED));
-  const partial = await boardAt([trip('A', [call(5, { stopId: '80725' })])], answers(1200), {
-    stop: '80725',
+  await assert.rejects(boardAt([], answers(1200), { stop: '05000' }), unknown(TIMETABLE_OUTDATED));
+  const partial = await boardAt([trip('A', [call(5, { stopId: '05000' })])], answers(1200), {
+    stop: '05000',
   });
   assert.deepEqual([lines(partial), partial.incomplete], [['A 5'], TIMETABLE_OUTDATED.partial]);
   // The landmark cannot be read: the timetable is not answering, nothing more is known.
   const unread = (url) => (url.includes(`_${landmarkId}&`) ? down : stopTimesPayload(NOW_MS, []));
-  await assert.rejects(boardAt([], unread, { stop: '80725' }), unknown(TIMETABLE_MISSING));
+  await assert.rejects(boardAt([], unread, { stop: '05000' }), unknown(TIMETABLE_MISSING));
+});
+
+test('a timetable at its end is unknown where buses leave, whatever the landmark says', async () => {
+  // The metro of the GTFS of 2026-12-30 stops on December 31 (January 1 for the C), and so
+  // do 26 bus lines; the landmark has buses until February.
+  const landmark = NETWORK.timetableLandmark;
+  const answers = (entries) => (url) =>
+    stopTimesPayload(
+      NOW_MS,
+      url.includes(`_${landmark}&`)
+        ? [{ minutes: 20, stopId: landmark }]
+        : entries.map((entry) => ({ stopId: 'AD1', routeId: 'MEA', shortName: 'MEA', ...entry })),
+    );
+  const metro = { stop: 'AD1', source: 'schedule' };
+  assert.equal(stopByCode('AD1').scheduleOnly, true);
+  // Its last trains, gone by.
+  for (const entries of [[], [{ minutes: -5 }]]) {
+    forget();
+    await assert.rejects(boardAt([], answers(entries), metro), unknown(TIMETABLE_OUTDATED));
+  }
+  // A train in two weeks: at rest until then, and that is known.
+  forget();
+  const none = { departures: [], incomplete: null };
+  assert.deepEqual(await boardAt([], answers([{ minutes: 20_000 }]), metro), none);
+  // Its last trains, still to come: nothing to say.
+  forget();
+  const evening = await boardAt([], answers([{ minutes: 5 }]), metro);
+  assert.deepEqual([evening.departures.length, evening.incomplete], [1, null]);
+  // Platforms where the trains only arrive never have a departure.
+  forget();
+  assert.deepEqual(await boardAt([], answers([]), { ...metro, stop: 'AD27' }), none);
+  // A bus stop: unknown, or the bus the feed follows and a note.
+  forget();
+  await assert.rejects(boardAt([], answers([]), { stop: '82504' }), unknown(TIMETABLE_OUTDATED));
+  const followed = await boardAt([trip('A', [call(5, { stopId: '82504' })])], answers([]), {
+    stop: '82504',
+  });
+  assert.deepEqual([lines(followed), followed.incomplete], [['A 5'], TIMETABLE_OUTDATED.partial]);
+});
+
+test('a table that does not say where buses leave (the sisters) asks the landmark', async (t) => {
+  const stop = stopByCode('82504');
+  t.after(() => {
+    stop.departs = true;
+  });
+  stop.departs = undefined;
+  const landmark = NETWORK.timetableLandmark;
+  const answer = (url) =>
+    stopTimesPayload(
+      NOW_MS,
+      url.includes(`_${landmark}&`) ? [{ minutes: 20, stopId: landmark }] : [],
+    );
+  assert.deepEqual((await boardAt([], answer, { stop: '82504' })).departures, []);
 });
 
 test('a timetable no longer renewed is said incomplete once it runs low', async () => {
@@ -974,7 +1038,11 @@ test('a stop the feed leaves out reads its timetable only, and says when it is d
   );
 });
 
-test('the feed down stays an error: the timetable is no traffic state', async () => {
+test('the feed down is an error where the network does not show the timetable then', async (t) => {
+  t.after(() => {
+    NETWORK.realtime.timetableBackup = true;
+  });
+  NETWORK.realtime.timetableBackup = undefined;
   stubFetch({ [FEED]: down, [TIMETABLE]: stopTimesPayload(NOW_MS, [{ minutes: 5 }]) });
   await assert.rejects(
     fetchBoard(config, { id: STOP, routes: [] }, { now: NOW_MS, mono: 1_000_000 }),

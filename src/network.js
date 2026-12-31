@@ -151,6 +151,13 @@ export const NETWORK = {
   operator: 'Rome GTFS',
   /** The device names start with it: "Rome – Termini (MA-MB-FS)". */
   stopPrefix: 'Rome – ',
+  /**
+   * No redirect to another host is followed, for any source (src/api/http.js). The feeds
+   * redirect within romamobilita.it; since 2026-12-31 the server sends some automatic
+   * requests to the check page of an anti-robot service instead: a refusal, taken as one,
+   * never got round.
+   */
+  sameHostRedirects: true,
   /** The language of the texts when the user did not choose one. */
   defaultLanguage: 'en',
   /** Rome stop codes have 3 to 5 characters, some with letters ("AD12"): no padding. */
@@ -230,6 +237,13 @@ export const NETWORK = {
      * So neither `skipsStops` nor `listsEveryStop` is set: the timetable shows the latter.
      */
     tidyTripUpdates: onTheRightDay,
+    /**
+     * Without the TripUpdates (refused, down, frozen), the timetable alone gives the
+     * departures, all "~", and says so (src/api/board.js).
+     */
+    timetableBackup: true,
+    /** The `delay` of 208 calls of 36,613 is wrong, their time right (same reads). */
+    wrongDelays: true,
     /** The TripUpdates are rebuilt about every 60 s: never read faster. */
     rebuildMs: 60_000,
     /** A TripUpdates header older than this says nothing about now (33 s old at most, 2026-12-31). */

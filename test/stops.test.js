@@ -22,6 +22,9 @@ import {
   routeLabel as gtfsRouteLabel,
   stopsServedOnlyBy,
   zipEntries,
+  buildNoDeparture,
+  keepScheduleOnly,
+  stopsWithDepartures,
   buildQuiet,
 } from '../scripts/update-stops.mjs';
 import { NETWORK, tidyName } from '../src/network.js';
@@ -378,6 +381,47 @@ test('the CC BY-SA 4.0 licence and its attribution travel with the data and ever
     assert.equal(JSON.parse(read(path)).terms, url, `${path} lacks the terms field`);
   }
   assert.ok(read('scripts/update-stops.mjs').includes('NETWORK.gtfs.termsUrl'));
+});
+
+test('the stops nothing leaves from, a stop that had departures never among them', async () => {
+  const stopTimes = [
+    '\uFEFFtrip_id,stop_id,pickup_type',
+    'A,first,0',
+    'A,alight,1',
+    'A,middle,',
+    'A,end,0',
+    // The next trip starts where the one before ends.
+    'B,middle,0',
+    'B,other end,',
+    '',
+  ].join('\r\n');
+  const { departed, served } = await stopsWithDepartures(stopTimes);
+  assert.deepEqual([...departed].sort(), ['first', 'middle']);
+  assert.deepEqual([...served].sort(), ['alight', 'end', 'first', 'middle', 'other end']);
+
+  const entry = (key, ids = [key], flag) => [key, '', 0, 0, ids, ids, ...(flag ? [1] : [])];
+  const stops = [entry('S', ['none', 'middle']), entry('first'), entry('end'), entry('closed')];
+  assert.deepEqual(buildNoDeparture(stops, departed), ['end', 'closed']);
+  // A table that did not say it yet.
+  assert.deepEqual(buildNoDeparture(stops, departed, { stops }), ['end', 'closed']);
+  // "closed" had some in the GTFS before; "end" is still one; "new" comes in.
+  const known = { stops: [entry('closed'), entry('end')], noDeparture: ['end'] };
+  assert.deepEqual(buildNoDeparture([...stops, entry('new')], departed, known), ['end', 'new']);
+
+  // A metro line missing from a GTFS stays on its timetable; one the buses now serve not.
+  const table = { stops: [entry('metro', ['metro'], 1), entry('first', ['first'], 1), entry('x')] };
+  assert.deepEqual([...keepScheduleOnly(new Set(['new']), served, table)], ['new', 'metro']);
+  assert.deepEqual([...keepScheduleOnly(new Set(['new']), served)], ['new']);
+});
+
+test('the table says where nothing leaves: seven metro platforms, and some bus stops', () => {
+  const table = JSON.parse(readFileSync(new URL('../gtfs/stops.json', import.meta.url), 'utf8'));
+  const metro = table.stops.filter((stop) => stop[6] === 1).map(([key]) => key);
+  const still = metro.filter((key) => !stopByCode(key).departs);
+  assert.deepEqual(still, ['AD27', 'AP27', 'BD22', 'BP22', 'BP26', 'CD01', 'CP24']);
+  assert.ok(table.noDeparture.length < 100);
+  for (const key of table.noDeparture) assert.ok(stopByCode(key), key);
+  assert.equal(stopByCode(NETWORK.timetableLandmark).departs, true);
 });
 
 test('the periods without any service, out of the calendar of the GTFS', async () => {

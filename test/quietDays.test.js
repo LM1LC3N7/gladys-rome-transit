@@ -13,7 +13,8 @@ import { anyDay, boardAt, call, forget, lines, NOW, NOW_MS, trip } from './helpe
 import { stopTimesPayload } from './helpers/fixtures.js';
 import { restoreFetch } from './helpers/stubFetch.js';
 
-const OTHER = '80725';
+// A stop where trips only end: nothing there is no sign of a timetable at its end.
+const OTHER = '05000';
 const LANDMARK = NETWORK.timetableLandmark;
 const [LANDMARK_ID] = stopByCode(LANDMARK).ids;
 const MINUTE = 60;

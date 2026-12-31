@@ -86,6 +86,19 @@ Quand il manque quelque chose à la liste, la carte le dit sous les passages.
   horaires sont redemandés quelques minutes plus tard, puis de moins en moins souvent
   tant que la panne dure (toutes les 6 heures au plus long). Un arrêt refusé alors que
   les autres répondent est redemandé après 5 minutes, puis 10, 20 et 30.
+- **Si le temps réel est coupé ou refusé**, les horaires prévus prennent le relais pour les
+  bus et les trams, avec leur **~** et « (temps réel indisponible) » dans le résumé ; le
+  widget, l’action de scène et la ligne d’état le disent aussi. Un bus en retard ou
+  annulé ne se voit alors pas. « Passage imminent » ne part pas pour ces bus, « Passage
+  imminent (au choix) » part avec « Aussi les passages prévus, non suivis ». Si les
+  horaires manquent aussi, les passages sont inconnus, jamais « aucun passage ».
+- **Si les horaires sont arrivés à leur fin** à un arrêt (ceux du métro publiés le
+  30 décembre 2026 s’arrêtent le 31 décembre, le 1er janvier pour la ligne C), l’arrêt dit
+  que les passages sont inconnus, jusqu’à la publication de nouveaux horaires. Deux
+  limites : avec un filtre de lignes, une ligne arrivée à sa fin affiche encore « aucun
+  passage » tant que d’autres lignes de l’arrêt continuent ; et un arrêt dont les horaires
+  ont un trou de quelques jours, puis reprennent, affiche « aucun passage » pendant ce
+  trou (124 arrêts du 1er au 5 janvier 2027).
 - **État des lignes de tram** : les alertes de service ouvertes, lues toutes
   les 5 minutes (elles sont reconstruites toutes les 5 minutes ; 300 secondes
   est l’intervalle le plus court).
@@ -100,7 +113,8 @@ répond pas, l’intégration le laisse tranquille une minute, puis 2, 4…
 jusqu’à 6 heures, ou plus longtemps s’il le demande (`Retry-After`, plafonné
 à 6 heures). Cette pause survit à un redémarrage de l’intégration. Une
 lecture ratée ne change rien aux appareils ; après 3 lectures ratées de suite
-(ou 5 minutes), ils affichent 999 et une ligne vide (arrêts), `Inconnu`
+(ou 5 minutes), les arrêts passent aux horaires prévus, et les appareils restés sans
+aucune donnée affichent 999 et une ligne vide (arrêts), `Inconnu`
 (lignes) et « Pas de données pour l’instant » dans le résumé, et la ligne
 d’état de l’intégration dit quand aura lieu le prochain essai, jusqu’à la
 prochaine bonne lecture. Les widgets et les actions de scène le disent aussi.
@@ -109,9 +123,16 @@ prochaine bonne lecture. Les widgets et les actions de scène le disent aussi.
 ses flux. Un fichier absent, une page web servie à la place d’un flux ou une
 réponse vide n’est jamais affiché comme « aucun passage » ni comme une ligne
 qui roule normalement : c’est une lecture ratée, comme ci-dessus, et un flux daté de plus
-de 30 minutes aussi. Un fichier retiré (HTTP 404, 410) ou refusé (HTTP 401, 403) est
-annoncé comme tel, et relu après 5 minutes, 10, 30, puis une fois par heure, jusqu’à son
-retour. Roma Mobilità fournit aussi ces données comme une aide au voyage seulement :
+de 30 minutes aussi. Un fichier retiré (HTTP 404, 410) ou refusé est annoncé comme
+tel, et relu après 5 minutes, 10, 30, puis une fois par heure, jusqu’à son retour.
+
+**Le réseau peut refuser l’intégration.** Le 31 décembre 2026, son site renvoyait les
+requêtes automatiques vers une page de contrôle anti-robot. L’intégration n’y va pas et ne
+cherche pas à la contourner : elle compte un refus, affiche les horaires prévus et
+réessaie environ une fois par heure (une soixantaine de requêtes par jour en tout). Rien à
+régler chez vous.
+
+Roma Mobilità fournit aussi ces données comme une aide au voyage seulement :
 elles peuvent être incomplètes et ne pas montrer l’état réel du service.
 
 ## Surveiller d’autres arrêts (travail, école…)
@@ -230,19 +251,20 @@ que le métro roule normalement.
 
 ## Dépannage
 
-| Message ou symptôme                                                          | Que faire                                                                                                                                                                                                           |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| « indiquez l’adresse de votre maison »                                       | _Paramètres → Maisons_ : placez la maison sur la carte, puis enregistrez à nouveau la configuration de l’intégration.                                                                                               |
-| « Gladys n’a pas partagé la position de votre maison »                       | Réinstallez l’intégration et acceptez l’accès à la position, ou tapez des numéros d’arrêt.                                                                                                                          |
-| Rien dans l’onglet Découverte                                                | Lisez le message de la page de configuration : il dit ce qui manque.                                                                                                                                                |
-| « L’arrêt … n’est pas dans la liste des arrêts Rome GTFS »                   | Vérifiez le numéro sur le panneau. Un arrêt tout neuf arrive avec la version suivante de l’intégration.                                                                                                             |
-| « Rome GTFS a mal répondu ces derniers temps : prochain … »                  | Rien à faire : l’intégration réessaie d’elle-même à ce moment-là ; les appareils affichent 999 / `Inconnu`.                                                                                                         |
-| « (liste incomplète) », « Le service d’horaires (Transitous) ne répond pas » | Rien à faire : les véhicules suivis restent affichés. Les horaires sont redemandés, de moins en moins souvent tant que la panne dure (toutes les 6 heures au plus long).                                            |
-| « … n’est plus mis à jour depuis … min »                                     | Le flux s’est arrêté : rien à faire, les appareils reviennent avec lui.                                                                                                                                             |
-| « Le flux de données ouvertes de Rome GTFS a disparu », « … refuse le flux » | Le flux a été déplacé, retiré ou restreint : voir la page open data de Roma Mobilità, et suivez les mises à jour de cette intégration.                                                                              |
-| Un arrêt reste à 999                                                         | Aucun passage dans les 16 prochaines heures, ou un filtre de lignes qui ne correspond à aucune ligne de l’arrêt (attention aux zéros : `05` ≠ `5`).                                                                 |
-| La scène « Passage imminent » ne part pas                                    | Le bus n’était pas suivi en direct (**~**) : prenez « Passage imminent (au choix) » et choisissez « Aussi les passages prévus, non suivis ». Ou la **Ligne** n’est pas écrite comme sur le tableau (`05`, pas `5`). |
-| Une station de métro affiche des temps « ~ »                                 | Normal : le flux ouvert n’a pas de temps réel pour le métro, les horaires prévus sont affichés.                                                                                                                     |
+| Message ou symptôme                                                                                  | Que faire                                                                                                                                                                                                           |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| « indiquez l’adresse de votre maison »                                                               | _Paramètres → Maisons_ : placez la maison sur la carte, puis enregistrez à nouveau la configuration de l’intégration.                                                                                               |
+| « Gladys n’a pas partagé la position de votre maison »                                               | Réinstallez l’intégration et acceptez l’accès à la position, ou tapez des numéros d’arrêt.                                                                                                                          |
+| Rien dans l’onglet Découverte                                                                        | Lisez le message de la page de configuration : il dit ce qui manque.                                                                                                                                                |
+| « L’arrêt … n’est pas dans la liste des arrêts Rome GTFS »                                           | Vérifiez le numéro sur le panneau. Un arrêt tout neuf arrive avec la version suivante de l’intégration.                                                                                                             |
+| « Rome GTFS a mal répondu ces derniers temps : prochain … »                                          | Rien à faire : l’intégration réessaie d’elle-même à ce moment-là ; les appareils affichent 999 / `Inconnu`.                                                                                                         |
+| « (liste incomplète) », « Le service d’horaires (Transitous) ne répond pas »                         | Rien à faire : les véhicules suivis restent affichés. Les horaires sont redemandés, de moins en moins souvent tant que la panne dure (toutes les 6 heures au plus long).                                            |
+| « … n’est plus mis à jour depuis … min »                                                             | Le flux s’est arrêté : rien à faire, les appareils reviennent avec lui.                                                                                                                                             |
+| « Le réseau de transport refuse l’accès à ses données en temps réel », « (temps réel indisponible) » | Rien à faire : les arrêts affichent les horaires prévus (**~**), les lignes de tram `Inconnu`, et l’intégration réessaie environ une fois par heure.                                                                |
+| « Le flux de données ouvertes de Rome GTFS a disparu »                                               | Le flux a été déplacé ou retiré : voir la page open data de Roma Mobilità, et suivez les mises à jour de cette intégration.                                                                                         |
+| Un arrêt reste à 999                                                                                 | Aucun passage dans les 16 prochaines heures, ou un filtre de lignes qui ne correspond à aucune ligne de l’arrêt (attention aux zéros : `05` ≠ `5`).                                                                 |
+| La scène « Passage imminent » ne part pas                                                            | Le bus n’était pas suivi en direct (**~**) : prenez « Passage imminent (au choix) » et choisissez « Aussi les passages prévus, non suivis ». Ou la **Ligne** n’est pas écrite comme sur le tableau (`05`, pas `5`). |
+| Une station de métro affiche des temps « ~ »                                                         | Normal : le flux ouvert n’a pas de temps réel pour le métro, les horaires prévus sont affichés.                                                                                                                     |
 
 ## Vie privée, données et licences
 

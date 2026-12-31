@@ -13,7 +13,8 @@
 // -----------------------------------------------------------------------------
 
 import { buildBlueprints, buildDiscoveredDevices } from './devices/index.js';
-import { outageOf } from './devices/outage.js';
+import { outageOf, realtimeDownOf } from './devices/outage.js';
+import { FEED_REFUSED_MESSAGE } from './api/realtime.js';
 import { DEVICE_TYPE as STOP_TYPE } from './devices/stop.js';
 import { DEVICE_TYPE as BIKE_TYPE } from './devices/bikeStation.js';
 import { DEVICE_TYPE as LINES_TYPE } from './devices/lineStatus.js';
@@ -71,6 +72,14 @@ const NOTHING_YET = {
     en: 'Nothing to watch yet: type a stop code below, or turn the suggestions near your house back on.',
     fr: 'Rien à surveiller : tapez un code d’arrêt ci-dessous, ou réactivez les suggestions près de chez vous.',
   },
+};
+
+const NO_TEXT = { en: '', fr: '' };
+
+/** The feed is down, frozen or unreadable: the reason of the moment is in the logs. */
+const REALTIME_UNREAD = {
+  en: `The real-time data (${NETWORK.operator}) cannot be read right now.`,
+  fr: `Les données en temps réel (${NETWORK.operator}) ne peuvent pas être lues pour l’instant.`,
 };
 
 // The lookups that failed for a reason the user can fix.
@@ -132,18 +141,35 @@ export function describeStatus(gladys, config) {
     .filter((blueprint) => created.has(blueprint.deviceExternalId(gladys)))
     .map((blueprint) => blueprint.key);
   const outage = outageOf(createdKeys);
+  // The stops may go on with their timetable (src/api/board.js).
+  const realtimeDown = realtimeDownOf(createdKeys);
+  const onTimetable = realtimeDown
+    ? {
+        en: 'Real time unavailable: the stops show the scheduled times (~).',
+        fr: 'Temps réel indisponible : les arrêts affichent les horaires prévus (~).',
+      }
+    : null;
   if (outage.keys.length > 0) {
     const why = outage.userMessage ?? {
       en: `${NETWORK.operator} is not answering right now.`,
       fr: `${NETWORK.operator} ne répond pas pour l’instant.`,
     };
     const all = outage.keys.length === createdKeys.length;
+    const stops = onTimetable ? { en: ` ${onTimetable.en}`, fr: ` ${onTimetable.fr}` } : NO_TEXT;
     return {
       connected: !all,
       message: {
-        en: `${why.en} ${all ? 'Every device shows' : `${outage.keys.length} device(s) show`} “Unknown” or 999 until the next good read.`,
-        fr: `${why.fr} ${all ? 'Tous les appareils affichent' : `${outage.keys.length} appareil(s) affiche(nt)`} « Inconnu » ou 999 jusqu’à la prochaine bonne lecture.`,
+        en: `${why.en}${stops.en} ${all ? 'Every device shows' : `${outage.keys.length} device(s) show`} “Unknown” or 999 until the next good read.`,
+        fr: `${why.fr}${stops.fr} ${all ? 'Tous les appareils affichent' : `${outage.keys.length} appareil(s) affiche(nt)`} « Inconnu » ou 999 jusqu’à la prochaine bonne lecture.`,
       },
+    };
+  }
+
+  if (realtimeDown) {
+    const why = realtimeDown.refused ? FEED_REFUSED_MESSAGE : REALTIME_UNREAD;
+    return {
+      connected: true,
+      message: { en: `${why.en} ${onTimetable.en}`, fr: `${why.fr} ${onTimetable.fr}` },
     };
   }
 

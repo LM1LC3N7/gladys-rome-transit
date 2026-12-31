@@ -31,12 +31,26 @@ export const SCENE_ACTION_KEYS = {
 const creditOf = (language) =>
   NETWORK.attributionShort ? { attribution: NETWORK.attributionShort[language] } : {};
 
-/** Turn a DeviceSelectionError into a plain error the scene log can show. */
-function rethrowReadable(err) {
+/**
+ * Turn an error that carries an explanation into a plain one the scene log can show, in
+ * the language of the user: never the status of an HTTP answer.
+ */
+function rethrowReadable(err, language) {
   if (err?.userMessage) {
-    throw new Error(err.userMessage.en);
+    throw new Error(err.userMessage[language], { cause: err });
   }
   throw err;
+}
+
+/** One fresh read of a device, remembered. */
+async function freshReading(blueprint, config) {
+  try {
+    const reading = await blueprint.read(config);
+    recordReading(blueprint.key, reading);
+    return reading;
+  } catch (err) {
+    return rethrowReadable(err, config.language);
+  }
 }
 
 const RAW_SCENE_ACTIONS = {
@@ -45,10 +59,9 @@ const RAW_SCENE_ACTIONS = {
     try {
       blueprint = findSelectedBlueprint(gladys, fields.stop, config, STOP_TYPE);
     } catch (err) {
-      rethrowReadable(err);
+      rethrowReadable(err, config.language);
     }
-    const board = await blueprint.read(config);
-    recordReading(blueprint.key, board);
+    const board = await freshReading(blueprint, config);
     const route = normalizeRoute(fields.route);
     const departures = route
       ? board.departures.filter((departure) => normalizeRoute(departure.route) === route)
@@ -56,7 +69,7 @@ const RAW_SCENE_ACTIONS = {
     // The route asked for may be one nobody names yet.
     const unnamed = route !== '' && board.departures.some((departure) => !departure.route);
     const incomplete = board.incomplete ?? (unnamed ? ROUTES_MISSING.partial : null);
-    if (departures.length === 0 && incomplete) throw new Error(incomplete.en);
+    if (departures.length === 0 && incomplete) throw new Error(incomplete[config.language]);
     const [next, following] = departures;
     return {
       route: next ? shownRoute(next) : '',
@@ -68,6 +81,7 @@ const RAW_SCENE_ACTIONS = {
         departures.slice(0, config.max_departures),
         config.language,
         incomplete,
+        board.realtimeDown,
       ),
       count: departures.length,
       ...creditOf(config.language),
@@ -79,10 +93,9 @@ const RAW_SCENE_ACTIONS = {
     try {
       blueprint = linesBlueprint(config);
     } catch (err) {
-      rethrowReadable(err);
+      rethrowReadable(err, config.language);
     }
-    const status = await blueprint.read(config);
-    recordReading(blueprint.key, status);
+    const status = await freshReading(blueprint, config);
     const line = status.lines.find((candidate) => candidate.id === String(fields.line ?? ''));
     if (!line) {
       throw new Error(`Unknown line "${fields.line}"`);

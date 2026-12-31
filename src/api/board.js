@@ -18,7 +18,13 @@
 // there (a feed may stop short of the end of the trip).
 //
 // What is not known is said: without a timetable the tracked buses show with a
-// note, and an empty board is an error, never "no departure".
+// note, and an empty board is an error, never "no departure". So does a timetable that
+// has come to its end at a stop where buses do leave (`departs`, src/api/stops.js): the
+// operator publishes some lines for a few weeks only, and renews them late.
+//
+// Without the feed (refused, down), a network may show the timetable alone
+// (`NETWORK.realtime.timetableBackup`): every departure is scheduled, and the board says
+// the real time is missing (`realtimeDown`).
 // -----------------------------------------------------------------------------
 
 import { createLogger } from '@gladysassistant/integration-sdk';
@@ -30,7 +36,12 @@ import {
 } from './gtfsRealtime.js';
 import { NETWORK } from '../network.js';
 import { quietPeriodAt } from './quietDays.js';
-import { fetchFeed, RealtimeApiError } from './realtime.js';
+import {
+  FEED_REFUSED_MESSAGE,
+  fetchFeed,
+  NOT_ANSWERING_MESSAGE,
+  RealtimeApiError,
+} from './realtime.js';
 import { normalizeRoute, routeLabel, stopByCode } from './stops.js';
 import { furtherTimetableOf, tidyHeadsign, timetableCovers, timetableOf } from './transitous.js';
 
@@ -111,6 +122,27 @@ export const ROUTES_MISSING = {
   },
 };
 
+/** What a widget says of a board without its real time (80 characters). */
+export const REALTIME_DOWN = {
+  refused: {
+    en: 'Real time unavailable (the network refuses access): scheduled times (~).',
+    fr: 'Temps réel indisponible (accès refusé par le réseau) : horaires prévus (~).',
+  },
+  failing: {
+    en: 'Real time unavailable: scheduled times (~) only.',
+    fr: 'Temps réel indisponible : horaires prévus (~) seulement.',
+  },
+  partial: {
+    en: 'Real time unavailable, and the timetable is incomplete.',
+    fr: 'Temps réel indisponible, et horaires incomplets.',
+  },
+  /** After the cause, when the timetable has nothing to show either. */
+  nothing: {
+    en: 'The timetable (Transitous) is missing too: departures unknown.',
+    fr: 'Les horaires (Transitous) manquent aussi : passages inconnus.',
+  },
+};
+
 /** The feed of a stop the operator's real time leaves out. */
 const NO_FEED = { stopTimes: [], runs: [] };
 
@@ -179,6 +211,19 @@ const sameTrip = (a, b) => a.tripId === b.tripId && !contradict(a.startDate, b.s
 
 /** When a stop update says the vehicle leaves: its departure, else its arrival. */
 const eventOf = ({ departure, arrival }) => (departure?.time ? departure : arrival);
+
+/**
+ * How late a call is, in seconds: as the feed says (to the second), else by its planned
+ * time. Some feeds give a wrong `delay` where the time is right
+ * (`NETWORK.realtime.wrongDelays`): more than a minute from the timetable, which has
+ * whole minutes, it is not believed.
+ */
+function delayOf({ time, delay }, scheduled) {
+  if (scheduled === undefined) return delay;
+  const late = time - scheduled;
+  const wrong = NETWORK.realtime?.wrongDelays && Math.abs(late - delay) > SAME_MINUTE_SECONDS;
+  return wrong ? late : (delay ?? late);
+}
 
 /** Whether a stop update is one of a stop the trip leaves out. */
 const isSkipped = ({ scheduleRelationship }) =>
@@ -501,7 +546,7 @@ export function boardOf(feed, timetable, stop, nowSeconds) {
       planned: entry?.scheduled,
       scheduled,
       time: call.time,
-      delaySeconds: call.delay ?? (scheduled === undefined ? undefined : call.time - scheduled),
+      delaySeconds: delayOf(call, scheduled),
       realtime: true,
     });
   }
@@ -575,6 +620,28 @@ async function timetableFor(stop, clock) {
 }
 
 /**
+ * The feed of a stop, or, when it cannot be read and the network shows the timetable
+ * then, an empty one with the reason (`down`).
+ */
+async function feedOf(config, stop, options) {
+  try {
+    return await fetchFeed(config, stop, options);
+  } catch (err) {
+    if (!NETWORK.realtime.timetableBackup) throw err;
+    logger.debug(`Stop ${stopPlatformId(stop)}: timetable only, ${err.message}`);
+    return { ...NO_FEED, down: err.userMessage ?? NOT_ANSWERING_MESSAGE };
+  }
+}
+
+/**
+ * Whether a timetable read to its end has nothing more at a stop buses leave from. A
+ * stop at rest has a departure later, be it in two weeks: this one is not renewed.
+ */
+const hasEnded = (stop, { departures }, nowSeconds) =>
+  stopByCode(stop.id)?.departs === true &&
+  !departures.some(({ scheduled }) => scheduled >= nowSeconds);
+
+/**
  * The upcoming departures of one watched stop, soonest first, route filter
  * applied: tracked (`realtime: true`), else scheduled.
  *
@@ -587,10 +654,12 @@ async function timetableFor(stop, clock) {
  * @returns {Promise<{ departures: { route: string, headsign: string, tripId?: string,
  *   run?: string, planned?: number, scheduled?: number, time: number, minutes: number, gone: boolean,
  *   delaySeconds?: number, realtime: boolean }[],
- *   incomplete: { en: string, fr: string } | null }>} `run` names the bus, the
- *   same whichever source gives it, and `planned` which of its calls at the stop
- *   this is (its time in the timetable); `incomplete` says why the list may miss
- *   departures
+ *   incomplete: { en: string, fr: string } | null,
+ *   realtimeDown?: { refused: boolean, note: { en: string, fr: string } } }>}
+ *   `run` names the bus, the same whichever source gives it, and `planned` which of its
+ *   calls at the stop this is (its time in the timetable); `incomplete` says why the list
+ *   may miss departures; `realtimeDown`, only without the feed: whether the network
+ *   refuses it, and what a widget says of it (`note`)
  */
 export async function fetchBoard(
   config,
@@ -600,8 +669,7 @@ export async function fetchBoard(
   const clock = { now, mono };
   // Both at once; a timetable that fails does not fail the tracked buses.
   const timetableRead = timetableFor(stop, clock).catch((error) => ({ ...NO_TIMETABLE, error }));
-  const feed =
-    source === 'schedule' ? NO_FEED : await fetchFeed(config, stop, { now, mono, stops });
+  const feed = source === 'schedule' ? NO_FEED : await feedOf(config, stop, { now, mono, stops });
   const timetable = await timetableRead;
   if (source === 'schedule' && timetable.error) throw timetable.error;
 
@@ -619,20 +687,32 @@ export async function fetchBoard(
   if (timetable.error || (cutShort && few)) missing = TIMETABLE_MISSING;
   else {
     const quiet = quietPeriodAt(nowSeconds, feed.runs);
-    const covered = ahead.length > 0 || (await timetableCovers(until, { ...clock, quiet }));
+    const covered =
+      ahead.length > 0 ||
+      (!hasEnded(stop, timetable, nowSeconds) &&
+        (await timetableCovers(until, { ...clock, quiet })));
     // Not known (null): the stop that tells could not be read.
     if (covered === null) missing = TIMETABLE_MISSING;
     else if (!covered) missing = TIMETABLE_OUTDATED;
     else if (unknownRoutes > 0) missing = ROUTES_MISSING;
   }
+  const { down } = feed;
   if (missing && departures.length === 0) {
-    throw new RealtimeApiError(`Stop ${stopPlatformId(stop)}: ${missing.nothing.en}`, {
-      userMessage: missing.nothing,
-    });
+    const userMessage = down
+      ? {
+          en: `${down.en} ${REALTIME_DOWN.nothing.en}`,
+          fr: `${down.fr} ${REALTIME_DOWN.nothing.fr}`,
+        }
+      : missing.nothing;
+    throw new RealtimeApiError(`Stop ${stopPlatformId(stop)}: ${userMessage.en}`, { userMessage });
   }
   logger.debug(
     `Stop ${stopPlatformId(stop)}: ${departures.filter(({ realtime }) => realtime).length} ` +
       `tracked of ${departures.length}${missing ? ', incomplete' : ''}`,
   );
-  return { departures, incomplete: missing?.partial ?? null };
+  const board = { departures, incomplete: missing?.partial ?? null };
+  if (!down) return board;
+  const refused = down === FEED_REFUSED_MESSAGE;
+  const why = refused ? REALTIME_DOWN.refused : REALTIME_DOWN.failing;
+  return { ...board, realtimeDown: { refused, note: missing ? REALTIME_DOWN.partial : why } };
 }

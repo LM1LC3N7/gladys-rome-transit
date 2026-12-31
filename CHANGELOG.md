@@ -28,6 +28,10 @@ the notes of the version's GitHub Release.
 - Scene variables "Tracked live (yes/no)" and "Tracked or scheduled", for both
   triggers and for "Read the next departures", which also gets "Following one tracked
   live".
+- When the real time is refused or down, the timetable takes over for the buses and the trams,
+  marked "~", with "real time unavailable" in the summary, the widget, the scene action
+  and the status line. "Departure approaching" stays "tracked live only"; "Departure
+  approaching (choice)" accepts these departures with "Also scheduled, not tracked".
 
 ### Changed
 
@@ -40,6 +44,8 @@ the notes of the version's GitHub Release.
   already gone. An event Gladys refuses is sent once more.
 - The feed is empty for about an hour every night, while the night buses run: after 5
   minutes the timetable alone shows, instead of "no data".
+- The answers of the scene actions that fail are in the language of the integration, and never a
+  bare HTTP status.
 
 ### Fixed
 
@@ -51,6 +57,12 @@ the notes of the version's GitHub Release.
   list)", or "departures unknown".
 - The logs hold neither the name of the house nor those of the stops.
 - Requests failing together no longer double the pause of a source each time.
+- An anti-robot page in front of the feeds (a redirect to another host, HTTP 477) counts as
+  a refusal: it is never followed, the integration says that the network refuses the
+  access, and tries again about once an hour instead of once a minute.
+- A stop whose timetable has come to its end (the metro from January 1, 2027) says that the
+  departures are unknown, instead of "no departure".
+- A delay that contradicts the timetable (wrong in the feed) is no longer shown.
 
 ## [0.1.1] - 2026-12-20
 

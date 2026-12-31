@@ -20,12 +20,17 @@
 //   - a body is read up to a bound (`readBody`): a source serving something
 //     huge is cut before it fills the 256 MB container;
 //   - redirects are followed three hops at most: a redirect loop costs four
-//     requests, not twenty-one.
+//     requests, not twenty-one;
+//   - a network may keep them on the host asked (`NETWORK.sameHostRedirects`): a
+//     server that turns robots away sends them to the check page of another host,
+//     which is never called (`ForeignRedirectError`): the caller takes it as a
+//     refusal.
 // -----------------------------------------------------------------------------
 
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { createLogger } from '@gladysassistant/integration-sdk';
+import { NETWORK } from '../network.js';
 
 const logger = createLogger({ name: 'http' });
 
@@ -81,6 +86,15 @@ export class TooManyRedirectsError extends Error {
   constructor() {
     super(`More than ${MAX_REDIRECTS} redirects: not followed`);
     this.name = 'TooManyRedirectsError';
+  }
+}
+
+/** A redirect to another host, not followed: a wall in front of the server asked. */
+export class ForeignRedirectError extends Error {
+  /** @param {string} host where the redirect goes: never its whole address */
+  constructor(host) {
+    super(`Redirected to another host (${host}): not followed`);
+    this.name = 'ForeignRedirectError';
   }
 }
 
@@ -418,7 +432,9 @@ export async function resetPauseStore() {
  * paused (`SourcePausedError`, nothing sent). A 429, a 5xx or no answer
  * pauses the source; any other answer lifts its pause. Redirects are followed
  * MAX_REDIRECTS hops at most (`TooManyRedirectsError` past them); a hop to
- * another origin carries only the User-Agent and the Accept header.
+ * another origin carries only the User-Agent and the Accept header, and is not made
+ * at all when the network keeps its redirects on one host (`ForeignRedirectError`):
+ * from http to https is still the same host.
  *
  * @param {string} url
  * @param {{ headers?: Record<string, string>, timeoutMs?: number }} [options]
@@ -449,10 +465,14 @@ export async function request(url, { headers = {}, timeoutMs = REQUEST_TIMEOUT_M
       if (response.status < 300 || response.status > 399 || !location) break;
       await response.body?.cancel().catch(() => {});
       if (hop >= MAX_REDIRECTS) throw new TooManyRedirectsError();
-      target = new URL(location, target).href;
+      const next = new URL(location, target);
+      if (NETWORK.sameHostRedirects && next.host !== new URL(url).host) {
+        throw new ForeignRedirectError(next.host);
+      }
+      target = next.href;
     }
   } catch (err) {
-    if (err instanceof TooManyRedirectsError) throw err;
+    if (err instanceof TooManyRedirectsError || err instanceof ForeignRedirectError) throw err;
     recordFailure(key, sentAt, null);
     throw err;
   }

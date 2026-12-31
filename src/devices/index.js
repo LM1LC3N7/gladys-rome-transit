@@ -36,7 +36,7 @@ import { dueForRead, forgetRead, readFailed } from './pollSchedule.js';
 import { recordReading } from './readings.js';
 import { changedStates, forgetDeviceStates } from './stateCache.js';
 import { publishDeviceStates } from './publish.js';
-import { recordReadFailure, recordReadSuccess } from './outage.js';
+import { recordReadFailure, recordReadSuccess, recordRealtimeDown } from './outage.js';
 import { getTripUpdates, RealtimeApiError, setPolledStops } from '../api/realtime.js';
 import { fetchLineStatus } from '../api/lines.js';
 import { searchStations } from '../api/bikes.js';
@@ -180,6 +180,7 @@ export async function pollDevice(gladys, device, config) {
     throw err;
   }
   recordReadSuccess(blueprint.key);
+  recordRealtimeDown(blueprint.key, reading?.realtimeDown);
   recordReading(blueprint.key, reading);
   await publishSceneEvents(
     gladys,

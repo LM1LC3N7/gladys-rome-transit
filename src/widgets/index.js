@@ -129,16 +129,22 @@ function formatMinutes(minutes) {
  *
  * @param {string} name
  * @param {{ departures: { route: string, minutes: number, delaySeconds?: number }[],
- *   incomplete: { en: string, fr: string } | null }} board
+ *   incomplete: { en: string, fr: string } | null,
+ *   realtimeDown?: { note: { en: string, fr: string } } }} board
  */
-export function departuresContent(name, { departures, incomplete }) {
+export function departuresContent(name, { departures, incomplete, realtimeDown }) {
   const components = [heading(name)];
   const [next] = departures;
   if (!next) {
     components.push({
       type: 'text',
       variant: WIDGET_TEXT_VARIANTS.BODY,
-      text: { en: 'No upcoming departure.', fr: 'Aucun passage à venir.' },
+      text: realtimeDown
+        ? {
+            en: 'No scheduled departure. Real time unavailable.',
+            fr: 'Aucun passage prévu. Temps réel indisponible.',
+          }
+        : { en: 'No upcoming departure.', fr: 'Aucun passage à venir.' },
     });
     return { ttl_seconds: TTL_SECONDS[WIDGET_KEYS.DEPARTURES], components };
   }
@@ -170,8 +176,9 @@ export function departuresContent(name, { departures, incomplete }) {
   });
   // One caption fits next to the heading (the core drops a third text): what is
   // missing matters more than what the "~" means.
-  if (incomplete) {
-    components.push({ type: 'text', variant: WIDGET_TEXT_VARIANTS.CAPTION, text: incomplete });
+  const missing = realtimeDown?.note ?? incomplete;
+  if (missing) {
+    components.push({ type: 'text', variant: WIDGET_TEXT_VARIANTS.CAPTION, text: missing });
   } else if (scheduled) {
     components.push({
       type: 'text',

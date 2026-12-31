@@ -12,6 +12,10 @@
 // so (`setOutageListener`, read by src/status.js). The next good read lifts
 // it and publishes the real values again.
 //
+// A stop may still show its timetable when the real-time feed is the source that is down
+// (src/api/board.js): its reads are good ones, no outage, but the status line says that
+// the real time is missing (`recordRealtimeDown`).
+//
 // Times are read on the monotonic clock: a wall clock jump neither declares
 // nor hides an outage.
 // -----------------------------------------------------------------------------
@@ -26,6 +30,9 @@ export const OUTAGE_AFTER_MS = 5 * 60_000;
  *   userMessage?: { en: string, fr: string } }>} per blueprint key
  */
 const failing = new Map();
+
+/** @type {Map<string, { refused: boolean }>} the devices on their timetable only. */
+const withoutRealtime = new Map();
 
 /** @type {(() => unknown) | null} */
 let listener = null;
@@ -98,7 +105,33 @@ export function outageOf(keys) {
   return { keys: down, userMessage };
 }
 
+/**
+ * Whether the good read a device just had went without the real-time feed.
+ * @param {string} key the blueprint key
+ * @param {{ refused: boolean } | undefined} down
+ */
+export function recordRealtimeDown(key, down) {
+  const before = withoutRealtime.get(key);
+  if (down) withoutRealtime.set(key, down);
+  else withoutRealtime.delete(key);
+  if (before?.refused !== down?.refused) notify();
+}
+
+/**
+ * Whether some devices, among the given keys, show their timetable for want of the
+ * real-time feed; those in outage show nothing.
+ * @param {string[]} keys
+ * @returns {{ refused: boolean } | undefined}
+ */
+export function realtimeDownOf(keys) {
+  const down = keys.filter((key) => withoutRealtime.has(key) && !failing.get(key)?.inOutage);
+  return down.length > 0
+    ? { refused: down.some((key) => withoutRealtime.get(key).refused) }
+    : undefined;
+}
+
 /** Forget every failure (configuration change, and tests). */
 export function clearOutages() {
   failing.clear();
+  withoutRealtime.clear();
 }

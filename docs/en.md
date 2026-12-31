@@ -79,6 +79,18 @@ from the list, the card says it under the departures.
   departure". The timetable is asked again a few minutes later, then ever less often
   while the failure lasts (6 hours apart at most). A stop refused while the others are
   answered is asked again after 5 minutes, then 10, 20 and 30.
+- **If the real time is cut or refused**, the timetable takes over for the buses and the
+  trams, with its **~** and "(real time unavailable)" in the summary; the widget, the
+  scene action and the status line say it too. A late or cancelled bus cannot be told
+  apart then. "Departure approaching" does not start for these buses, "Departure
+  approaching (choice)" does with "Also scheduled, not tracked". If the timetable is
+  missing too, the departures are unknown, never "no departure".
+- **If the timetable has come to its end** at a stop (the metro's published on December
+  30, 2026 stops on December 31, on January 1 for line C), the stop says that the
+  departures are unknown, until a new timetable is published. Two limits: with a route
+  filter, a route at its end still reads "no departure" while other routes of the stop
+  go on; and a stop whose timetable has a gap of some days, then goes on, reads "no
+  departure" during the gap (124 stops from January 1 to 5, 2027).
 - **Tram line status**: the open service alerts, read every 5 minutes (they
   are rebuilt every 5 minutes; 300 seconds is the shortest interval).
 
@@ -92,7 +104,8 @@ not answer, the integration leaves it alone for a minute, then 2, 4… up to 6
 hours, or longer if the server asks for it (`Retry-After`, capped at 6
 hours). This pause survives a restart of the integration. One failed read
 changes nothing on the devices; after 3 failed reads in a row (or 5
-minutes), they show 999 and an empty route (stops), `Unknown` (lines) and
+minutes), the stops turn to the timetable, and the devices left without any data
+show 999 and an empty route (stops), `Unknown` (lines) and
 “No data right now” in the summary, and the status line of the integration
 says when the next try is, until the next good read. The widgets and the
 scene actions say it too.
@@ -101,8 +114,15 @@ scene actions say it too.
 A missing file, a web page served in place of a feed, or an empty answer is
 never shown as "no departure" nor as a line running normally: it is a failed
 read, as above, and so is a feed dated more than 30 minutes ago. A file withdrawn
-(HTTP 404, 410) or refused (HTTP 401, 403) is said as such, and read again after 5
-minutes, 10, 30, then once an hour, until it comes back. Roma Mobilità also gives these
+(HTTP 404, 410) or refused is said as such, and read again after 5 minutes, 10, 30, then
+once an hour, until it comes back.
+
+**The network may refuse the integration.** On December 31, 2026 its site sent automatic
+requests to an anti-robot check page. The integration does not go there and does not try
+to get around it: it counts a refusal, shows the timetable, and tries again about once an
+hour (some sixty requests a day in all). Nothing to change on your side.
+
+Roma Mobilità also gives these
 data as a travel aid only: they may be incomplete, and may not show the real state of
 the service.
 
@@ -213,19 +233,20 @@ line does not mean that the metro runs normally.
 
 ## Troubleshooting
 
-| Message or symptom                                                         | What to do                                                                                                                                                                            |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "set the address of your house"                                            | _Settings → Houses_: place the house on the map, then save the configuration of the integration again.                                                                                |
-| "Gladys did not share the location of your house"                          | Reinstall the integration and accept the location access, or type stop numbers.                                                                                                       |
-| Nothing in the Discover tab                                                | Read the message of the configuration page: it says what is missing.                                                                                                                  |
-| "Stop … is not in the Rome GTFS stop list"                                 | Check the number on the sign. A brand new stop comes with the next version of the integration.                                                                                        |
-| "Rome GTFS did not answer well lately: next try in …"                      | Nothing to do: the integration tries again by itself at that time; the devices show 999 / `Unknown`.                                                                                  |
-| "(incomplete list)", "The timetable service (Transitous) is not answering" | Nothing to do: the tracked vehicles still show. The timetable is asked again, ever less often while the failure lasts (6 hours apart at most).                                        |
-| "…has not been updated for … min"                                          | The feed has stopped: nothing to do, the devices come back with it.                                                                                                                   |
-| "The Rome GTFS open data feed is gone", "…refuses the feed"                | The feed was moved, withdrawn or restricted: see the Roma Mobilità open data page, and watch the updates of this integration.                                                         |
-| A stop stays at 999                                                        | No departure in the next 16 hours, or a route filter matching no route of the stop (mind the zeros: `05` ≠ `5`).                                                                      |
-| The "Departure approaching" scene does not start                           | The bus was not tracked live (**~**): use "Departure approaching (choice)" and choose "Also scheduled, not tracked". Or the **Route** is not written as on the board (`05`, not `5`). |
-| A metro station shows "~" times                                            | Normal: the open feed has no real time for the metro, the timetable is shown.                                                                                                         |
+| Message or symptom                                                                    | What to do                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "set the address of your house"                                                       | _Settings → Houses_: place the house on the map, then save the configuration of the integration again.                                                                                |
+| "Gladys did not share the location of your house"                                     | Reinstall the integration and accept the location access, or type stop numbers.                                                                                                       |
+| Nothing in the Discover tab                                                           | Read the message of the configuration page: it says what is missing.                                                                                                                  |
+| "Stop … is not in the Rome GTFS stop list"                                            | Check the number on the sign. A brand new stop comes with the next version of the integration.                                                                                        |
+| "Rome GTFS did not answer well lately: next try in …"                                 | Nothing to do: the integration tries again by itself at that time; the devices show 999 / `Unknown`.                                                                                  |
+| "(incomplete list)", "The timetable service (Transitous) is not answering"            | Nothing to do: the tracked vehicles still show. The timetable is asked again, ever less often while the failure lasts (6 hours apart at most).                                        |
+| "…has not been updated for … min"                                                     | The feed has stopped: nothing to do, the devices come back with it.                                                                                                                   |
+| "The transit network refuses access to its real-time data", "(real time unavailable)" | Nothing to do: the stops show the timetable (**~**), the tram lines read `Unknown`, and the integration tries again about once an hour.                                               |
+| "The Rome GTFS open data feed is gone"                                                | The feed was moved or withdrawn: see the Roma Mobilità open data page, and watch the updates of this integration.                                                                     |
+| A stop stays at 999                                                                   | No departure in the next 16 hours, or a route filter matching no route of the stop (mind the zeros: `05` ≠ `5`).                                                                      |
+| The "Departure approaching" scene does not start                                      | The bus was not tracked live (**~**): use "Departure approaching (choice)" and choose "Also scheduled, not tracked". Or the **Route** is not written as on the board (`05`, not `5`). |
+| A metro station shows "~" times                                                       | Normal: the open feed has no real time for the metro, the timetable is shown.                                                                                                         |
 
 ## Privacy, data and licences
 

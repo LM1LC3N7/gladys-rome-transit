@@ -230,8 +230,8 @@
   {
     "name": "an open feed refused is a generic error",
     "file": "src/api/realtime.js",
-    "from": "if (!keyed && (status === 401 || status === 403))",
-    "to": "if (false)"
+    "from": "if (!keyed && status >= 400 && status < 500 && ![404, 408, 410].includes(status)) {",
+    "to": "if (false) {"
   },
   {
     "name": "a document served as a feed is a decode error",
@@ -332,8 +332,8 @@
   {
     "name": "incomplete not in the summary",
     "file": "src/devices/stop.js",
-    "from": "return incomplete ? `${board} (${LABELS[language].incomplete})` : board;",
-    "to": "return board;"
+    "from": "incomplete && labels.incomplete]",
+    "to": "null]"
   },
   {
     "name": "a blank route on the device",
@@ -356,13 +356,13 @@
   {
     "name": "incomplete not on the card",
     "file": "src/widgets/index.js",
-    "from": "  if (incomplete) {",
-    "to": "  if (false) {"
+    "from": "const missing = realtimeDown?.note ?? incomplete;",
+    "to": "const missing = realtimeDown?.note;"
   },
   {
     "name": "a scene told \"0\" on an incomplete list",
     "file": "src/scenes/actions.js",
-    "from": "if (departures.length === 0 && incomplete) throw new Error(incomplete.en);",
+    "from": "if (departures.length === 0 && incomplete) throw new Error(incomplete[config.language]);",
     "to": ""
   },
   {
@@ -938,8 +938,8 @@
   {
     "name": "the delay of the timetable not told",
     "file": "src/api/board.js",
-    "from": "call.delay ?? (scheduled === undefined ? undefined : call.time - scheduled)",
-    "to": "call.delay"
+    "from": "wrong ? late : (delay ?? late)",
+    "to": "wrong ? late : delay"
   },
   {
     "name": "a scheduled bus the timetable cancels shown",
@@ -1040,8 +1040,8 @@
   {
     "name": "a quiet stop said unknown",
     "file": "src/api/board.js",
-    "from": "ahead.length > 0 || (await timetableCovers(until, { ...clock, quiet }))",
-    "to": "ahead.length > 0"
+    "from": "      (!hasEnded(stop, timetable, nowSeconds) &&\n        (await timetableCovers(until, { ...clock, quiet })));",
+    "to": "      false;"
   },
   {
     "name": "the timetable of the neighbours read",
@@ -1424,7 +1424,7 @@
   {
     "name": "what the list misses not said",
     "file": "src/widgets/index.js",
-    "from": "  if (incomplete) {\n    components.push",
+    "from": "  if (missing) {\n    components.push",
     "to": "  if (false) {\n    components.push"
   },
   {
@@ -2542,5 +2542,395 @@
     "file": "scripts/update-stops.mjs",
     "from": "if (!routes.has(id)) routes.set(id, label)",
     "to": "routes.set(id, label)"
+  },
+  {
+    "name": "a redirect to another host followed",
+    "file": "src/api/http.js",
+    "from": "if (NETWORK.sameHostRedirects && next.host",
+    "to": "if (false && next.host"
+  },
+  {
+    "name": "no redirect at all where the host must stay",
+    "file": "src/api/http.js",
+    "from": "next.host !== new URL(url).host",
+    "to": "true"
+  },
+  {
+    "name": "another port taken for the same host",
+    "file": "src/api/http.js",
+    "from": "next.host !== new URL(url).host",
+    "to": "next.hostname !== new URL(url).hostname"
+  },
+  {
+    "name": "a sister network kept on its host",
+    "file": "src/api/http.js",
+    "from": "if (NETWORK.sameHostRedirects && next",
+    "to": "if (next"
+  },
+  {
+    "name": "a wall counted as no answer",
+    "file": "src/api/http.js",
+    "from": "|| err instanceof ForeignRedirectError) throw err",
+    "to": "|| false) throw err"
+  },
+  {
+    "name": "redirects to another host allowed",
+    "file": "src/network.js",
+    "from": "  sameHostRedirects: true,\n",
+    "to": ""
+  },
+  {
+    "name": "no timetable behind the feed",
+    "file": "src/network.js",
+    "from": "    timetableBackup: true,\n",
+    "to": ""
+  },
+  {
+    "name": "the wrong delays believed",
+    "file": "src/network.js",
+    "from": "    wrongDelays: true,\n",
+    "to": ""
+  },
+  {
+    "name": "the HTTP 477 of the wall is a generic error",
+    "file": "src/api/realtime.js",
+    "from": "status >= 400 && status < 500 && ![404, 408, 410].includes(status)",
+    "to": "(status === 401 || status === 403)"
+  },
+  {
+    "name": "a withdrawn feed said refused",
+    "file": "src/api/realtime.js",
+    "from": "![404, 408, 410]",
+    "to": "![408]"
+  },
+  {
+    "name": "a slow request said refused",
+    "file": "src/api/realtime.js",
+    "from": "![404, 408, 410]",
+    "to": "![404, 410]"
+  },
+  {
+    "name": "a server error said refused",
+    "file": "src/api/realtime.js",
+    "from": "status >= 400 && status < 500 &&",
+    "to": "status >= 400 &&"
+  },
+  {
+    "name": "a redirect to another host not told as a refusal",
+    "file": "src/api/realtime.js",
+    "from": "if (err instanceof ForeignRedirectError) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "the tries behind a wall not spaced out",
+    "file": "src/api/realtime.js",
+    "from": "        'refused',\n        new RealtimeApiError(`${NETWORK.operator} ${feed} feed: ${err.message} (refused)`",
+    "to": "        'other',\n        new RealtimeApiError(`${NETWORK.operator} ${feed} feed: ${err.message} (refused)`"
+  },
+  {
+    "name": "a server error without an explanation",
+    "file": "src/api/realtime.js",
+    "from": "{ status, userMessage: NOT_ANSWERING_MESSAGE }",
+    "to": "{ status }"
+  },
+  {
+    "name": "no answer without an explanation",
+    "file": "src/api/realtime.js",
+    "from": "      { userMessage: NOT_ANSWERING_MESSAGE },\n",
+    "to": ""
+  },
+  {
+    "name": "one failed read turns to the timetable",
+    "file": "src/api/realtime.js",
+    "from": "(NETWORK.realtime.timetableBackup && !fresh)",
+    "to": "false"
+  },
+  {
+    "name": "the last read stands in for the sisters too",
+    "file": "src/api/realtime.js",
+    "from": "(NETWORK.realtime.timetableBackup && !fresh)",
+    "to": "!fresh"
+  },
+  {
+    "name": "a connection test answered by the last read",
+    "file": "src/api/realtime.js",
+    "from": "timetableBackup && !fresh",
+    "to": "timetableBackup"
+  },
+  {
+    "name": "the table does not say where buses leave",
+    "file": "src/api/stops.js",
+    "from": "departs: without && !without.has(code)",
+    "to": "departs: undefined"
+  },
+  {
+    "name": "a terminus taken for a stop buses leave",
+    "file": "src/api/stops.js",
+    "from": "without && !without.has(code)",
+    "to": "without && true"
+  },
+  {
+    "name": "a feed down stays an error",
+    "file": "src/api/board.js",
+    "from": "if (!NETWORK.realtime.timetableBackup) throw err;",
+    "to": "throw err;"
+  },
+  {
+    "name": "the timetable shown without the consent of the network",
+    "file": "src/api/board.js",
+    "from": "if (!NETWORK.realtime.timetableBackup) throw err;",
+    "to": ""
+  },
+  {
+    "name": "a feed down without a cause",
+    "file": "src/api/board.js",
+    "from": "err.userMessage ?? NOT_ANSWERING_MESSAGE",
+    "to": "err.userMessage"
+  },
+  {
+    "name": "the cause of the feed down lost",
+    "file": "src/api/board.js",
+    "from": "err.userMessage ?? NOT_ANSWERING_MESSAGE",
+    "to": "NOT_ANSWERING_MESSAGE"
+  },
+  {
+    "name": "a timetable at its end is \"no departure\"",
+    "file": "src/api/board.js",
+    "from": "!hasEnded(stop, timetable, nowSeconds) &&",
+    "to": "true &&"
+  },
+  {
+    "name": "a platform of arrivals said unknown",
+    "file": "src/api/board.js",
+    "from": "stopByCode(stop.id)?.departs === true &&",
+    "to": "true &&"
+  },
+  {
+    "name": "a table that does not say read as ended",
+    "file": "src/api/board.js",
+    "from": "?.departs === true",
+    "to": "?.departs !== false"
+  },
+  {
+    "name": "the trains gone by keep a timetable alive",
+    "file": "src/api/board.js",
+    "from": "!departures.some(({ scheduled }) => scheduled >= nowSeconds)",
+    "to": "departures.length === 0"
+  },
+  {
+    "name": "a stop at rest said at its end",
+    "file": "src/api/board.js",
+    "from": "  !departures.some(({ scheduled }) => scheduled >= nowSeconds);",
+    "to": "  true;"
+  },
+  {
+    "name": "both sources missing, only one said",
+    "file": "src/api/board.js",
+    "from": "const userMessage = down\n",
+    "to": "const userMessage = false\n"
+  },
+  {
+    "name": "the real time missing not said",
+    "file": "src/api/board.js",
+    "from": "if (!down) return board;",
+    "to": "return board;"
+  },
+  {
+    "name": "a refusal said as a failure",
+    "file": "src/api/board.js",
+    "from": "const refused = down === FEED_REFUSED_MESSAGE;",
+    "to": "const refused = false;"
+  },
+  {
+    "name": "every failure said as a refusal",
+    "file": "src/api/board.js",
+    "from": "const refused = down === FEED_REFUSED_MESSAGE;",
+    "to": "const refused = true;"
+  },
+  {
+    "name": "a timetable cut short without the feed not said",
+    "file": "src/api/board.js",
+    "from": "note: missing ? REALTIME_DOWN.partial : why",
+    "to": "note: why"
+  },
+  {
+    "name": "a wrong delay kept",
+    "file": "src/api/board.js",
+    "from": "return wrong ? late",
+    "to": "return false ? late"
+  },
+  {
+    "name": "the delay of a sister corrected",
+    "file": "src/api/board.js",
+    "from": "NETWORK.realtime?.wrongDelays && Math.abs",
+    "to": "Math.abs"
+  },
+  {
+    "name": "a delay to the second rounded",
+    "file": "src/api/board.js",
+    "from": "Math.abs(late - delay) > SAME_MINUTE_SECONDS;",
+    "to": "Math.abs(late - delay) > 0;"
+  },
+  {
+    "name": "the status line not told of the real time",
+    "file": "src/devices/index.js",
+    "from": "  recordRealtimeDown(blueprint.key, reading?.realtimeDown);\n",
+    "to": ""
+  },
+  {
+    "name": "the status line told at every read",
+    "file": "src/devices/outage.js",
+    "from": "if (before?.refused !== down?.refused) notify();",
+    "to": "notify();"
+  },
+  {
+    "name": "the status line never told",
+    "file": "src/devices/outage.js",
+    "from": "if (before?.refused !== down?.refused) notify();",
+    "to": ""
+  },
+  {
+    "name": "the real time never back",
+    "file": "src/devices/outage.js",
+    "from": "  else withoutRealtime.delete(key);\n",
+    "to": ""
+  },
+  {
+    "name": "a stop in outage said on its timetable",
+    "file": "src/devices/outage.js",
+    "from": " && !failing.get(key)?.inOutage",
+    "to": ""
+  },
+  {
+    "name": "the real time still down after a new configuration",
+    "file": "src/devices/outage.js",
+    "from": "  withoutRealtime.clear();\n",
+    "to": ""
+  },
+  {
+    "name": "one refusal among failures lost",
+    "file": "src/devices/outage.js",
+    "from": "down.some((key) => withoutRealtime",
+    "to": "down.every((key) => withoutRealtime"
+  },
+  {
+    "name": "the summary does not say the real time is down",
+    "file": "src/devices/stop.js",
+    "from": "[realtimeDown && labels.realtimeDown,",
+    "to": "[null,"
+  },
+  {
+    "name": "\"no departure\" on the timetable alone",
+    "file": "src/devices/stop.js",
+    "from": "return realtimeDown ? `",
+    "to": "return false ? `"
+  },
+  {
+    "name": "the device does not say the real time is down",
+    "file": "src/devices/stop.js",
+    "from": "            incomplete,\n            realtimeDown,\n",
+    "to": "            incomplete,\n"
+  },
+  {
+    "name": "the action does not say the real time is down",
+    "file": "src/scenes/actions.js",
+    "from": "        board.realtimeDown,\n",
+    "to": ""
+  },
+  {
+    "name": "an HTTP status in the answer of an action",
+    "file": "src/scenes/actions.js",
+    "from": "return rethrowReadable(err, config.language);",
+    "to": "throw err;"
+  },
+  {
+    "name": "an action that speaks English to all",
+    "file": "src/scenes/actions.js",
+    "from": "err.userMessage[language]",
+    "to": "err.userMessage.en"
+  },
+  {
+    "name": "an empty card without the real time says \"no departure\"",
+    "file": "src/widgets/index.js",
+    "from": "text: realtimeDown\n",
+    "to": "text: false\n"
+  },
+  {
+    "name": "the card does not say the real time is down",
+    "file": "src/widgets/index.js",
+    "from": "realtimeDown?.note ?? incomplete",
+    "to": "incomplete"
+  },
+  {
+    "name": "the status line silent on the real time",
+    "file": "src/status.js",
+    "from": "  if (realtimeDown) {\n",
+    "to": "  if (false) {\n"
+  },
+  {
+    "name": "the status line silent on the stops when the lines are down",
+    "file": "src/status.js",
+    "from": "const stops = onTimetable ?",
+    "to": "const stops = false ?"
+  },
+  {
+    "name": "a refusal not said in the status line",
+    "file": "src/status.js",
+    "from": "realtimeDown.refused ? FEED_REFUSED_MESSAGE : REALTIME_UNREAD",
+    "to": "REALTIME_UNREAD"
+  },
+  {
+    "name": "every failure a refusal in the status line",
+    "file": "src/status.js",
+    "from": "realtimeDown.refused ? FEED_REFUSED_MESSAGE : REALTIME_UNREAD",
+    "to": "FEED_REFUSED_MESSAGE"
+  },
+  {
+    "name": "the end of a trip taken for a departure",
+    "file": "scripts/update-stops.mjs",
+    "from": "if (last[0] === trip && last[2] !== '1')",
+    "to": "if (last[2] !== '1')"
+  },
+  {
+    "name": "a stop to alight only taken for a departure",
+    "file": "scripts/update-stops.mjs",
+    "from": " && last[2] !== '1') departed",
+    "to": ") departed"
+  },
+  {
+    "name": "a metro missing from a GTFS said without departure",
+    "file": "scripts/update-stops.mjs",
+    "from": ".filter((key) => !old.has(key) || before.has(key))",
+    "to": ""
+  },
+  {
+    "name": "a new stop without departure not said",
+    "file": "scripts/update-stops.mjs",
+    "from": "!old.has(key) || before.has(key)",
+    "to": "before?.has(key)"
+  },
+  {
+    "name": "a table without the list keeps none",
+    "file": "scripts/update-stops.mjs",
+    "from": "before ? known.stops.map(([key]) => key) : []",
+    "to": "known?.stops.map(([key]) => key) ?? []"
+  },
+  {
+    "name": "a metro missing from a GTFS sent to the real time",
+    "file": "scripts/update-stops.mjs",
+    "from": "return new Set([...scheduleOnly, ...kept]);",
+    "to": "return scheduleOnly;"
+  },
+  {
+    "name": "a station the buses serve now kept on its timetable",
+    "file": "scripts/update-stops.mjs",
+    "from": "stop[6] === 1 && !stop[4].some((id) => served.has(id))",
+    "to": "stop[6] === 1"
+  },
+  {
+    "name": "every stop missing from a GTFS on its timetable",
+    "file": "scripts/update-stops.mjs",
+    "from": "stop[6] === 1 && !",
+    "to": "!"
   }
 ]

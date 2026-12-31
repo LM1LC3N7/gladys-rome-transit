@@ -22,7 +22,9 @@ const DATA_DIR = new URL('../../gtfs/', import.meta.url);
  * `scheduleOnly`: the operator's real-time feed leaves the stop out (the TTC
  * publishes no prediction for its subway): its departures are the timetable.
  * @typedef {{ code: string, name: string, lat: number, lon: number,
- *   ids: string[], query: string[], scheduleOnly: boolean }} Stop
+ *   ids: string[], query: string[], scheduleOnly: boolean, departs?: boolean }} Stop
+ *   `departs`: whether the static GTFS has a departure there on any day (not where the
+ *   trips only end); undefined when the table does not say
  */
 
 /** @type {{ stops: Stop[], byCode: Map<string, Stop>, generated: string } | null} */
@@ -34,6 +36,7 @@ let routes = null;
 function loadStops() {
   if (!table) {
     const raw = JSON.parse(readFileSync(new URL('stops.json', DATA_DIR), 'utf8'));
+    const without = raw.noDeparture && new Set(raw.noDeparture);
     const stops = raw.stops.map(([code, name, lat, lon, ids, query, scheduleOnly]) => ({
       code,
       name,
@@ -42,6 +45,7 @@ function loadStops() {
       ids,
       query,
       scheduleOnly: scheduleOnly === 1,
+      departs: without && !without.has(code),
     }));
     table = {
       stops,

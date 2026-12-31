@@ -321,7 +321,12 @@ test('403, a web page in octet-stream and a redirect loop count as gone too, in 
   await assert.rejects(request(TRIPS), TooManyRedirectsError);
 });
 
-test('a redirect is followed: relative, and to another origin without the request headers', async () => {
+test('a redirect is followed: relative, and to another origin without the request headers', async (t) => {
+  // Not in Rome, which stays on one host (test/wall.test.js).
+  t.after(() => {
+    NETWORK.sameHostRedirects = true;
+  });
+  NETWORK.sameHostRedirects = undefined;
   const seen = [];
   globalThis.fetch = async (url, options = {}) => {
     seen.push({ url: String(url), headers: options.headers, redirect: options.redirect });

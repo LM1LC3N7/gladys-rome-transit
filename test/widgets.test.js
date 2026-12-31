@@ -14,8 +14,8 @@ import { clearPauses } from '../src/api/http.js';
 import { encodeFeed } from './helpers/gtfsRealtimeEncoder.js';
 import { normalizeConfig } from '../src/config.js';
 import { clearReadings } from '../src/devices/readings.js';
-import { clearRealtimeCache, FEED_REFUSED_MESSAGE } from '../src/api/realtime.js';
-import { clearBoardMemory, TIMETABLE_MISSING } from '../src/api/board.js';
+import { clearRealtimeCache } from '../src/api/realtime.js';
+import { clearBoardMemory, REALTIME_DOWN, TIMETABLE_MISSING } from '../src/api/board.js';
 import { clearTransitousCache } from '../src/api/transitous.js';
 import { departuresContent } from '../src/widgets/index.js';
 import { truncate, WIDGETS } from '../src/widgets/index.js';
@@ -138,8 +138,8 @@ test('failures become a card that says what is wrong', async () => {
     config,
   });
   assertValid(refused);
-  // An open feed: nothing about a key.
-  assert.deepEqual(refused.components[0].text, FEED_REFUSED_MESSAGE);
+  // The timetable, and why (test/wall.test.js).
+  assert.deepEqual(refused.components.at(-1).text, REALTIME_DOWN.refused);
   clearPauses();
 
   const unset = await WIDGETS.departures(createFakeGladys(), { settings: {}, config });

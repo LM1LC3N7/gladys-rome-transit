@@ -17,6 +17,8 @@
 // in one GTFS), and stays when the GTFS has it no more. A platform added to a station
 // joins it.
 //
+// `npm run update-stops -- <file>` reads an archive already downloaded.
+//
 // No dependency: the archive is read with a minimal ZIP reader (central
 // directory + raw inflate, both in node:zlib's reach) and a CSV parser that
 // handles the quoted fields of GTFS.
@@ -26,7 +28,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createInflateRaw, inflateRawSync } from 'node:zlib';
 import { Readable } from 'node:stream';
 import { NETWORK } from '../src/network.js';
-import { USER_AGENT } from '../src/api/http.js';
+import { request } from '../src/api/http.js';
 
 /**
  * The files of a ZIP archive, by name, read on demand.
@@ -361,6 +363,70 @@ export async function stopsServedOnlyBy(trips, stopTimes, routeIds) {
   return new Set([...inside].filter((stop) => !outside.has(stop)));
 }
 
+/**
+ * The stop_ids some trip leaves from: called at before its last stop, not to alight
+ * only. Scanned as in `stopsServedOnlyBy`, the stops of a trip in order (as every GTFS
+ * read here has them).
+ * @param {AsyncIterable<Buffer | string> | string} stopTimes the stream of stop_times.txt
+ * @returns {Promise<{ departed: Set<string>, served: Set<string> }>} `served`: called at
+ */
+export async function stopsWithDepartures(stopTimes) {
+  let columns;
+  let last = [];
+  const departed = new Set();
+  const served = new Set();
+  for await (const line of lines(stopTimes)) {
+    if (!columns) {
+      const keys = line
+        .replace(/^\uFEFF/, '')
+        .split(',')
+        .map((key) => key.trim());
+      columns = ['trip_id', 'stop_id', 'pickup_type'].map((key) => keys.indexOf(key));
+      continue;
+    }
+    if (!line) continue;
+    const fields = line.split(',');
+    const [trip, stop, pickup] = columns.map((column) => fields[column]);
+    served.add(stop);
+    if (last[0] === trip && last[2] !== '1') departed.add(last[1]);
+    last = [trip, stop, pickup];
+  }
+  return { departed, served };
+}
+
+/**
+ * The stops of the table without any departure in the GTFS: an empty timetable there is
+ * no sign that it is not renewed (src/api/board.js). A stop that had one once is never
+ * among them: a GTFS that comes without its line says nothing of it (the Rome metro, not
+ * planned after 2026-12-31 in the GTFS of 2026-12-30).
+ * @param {[string, string, number, number, string[]][]} stops
+ * @param {Set<string>} departed `stopsWithDepartures`
+ * @param {{ stops: [string][], noDeparture?: string[] }} [known] the table as it is
+ * @returns {string[]} keys of the table
+ */
+export function buildNoDeparture(stops, departed, known) {
+  const before = known?.noDeparture && new Set(known.noDeparture);
+  const old = new Set(before ? known.stops.map(([key]) => key) : []);
+  return stops
+    .filter(([, , , , ids]) => !ids.some((id) => departed.has(id)))
+    .map(([key]) => key)
+    .filter((key) => !old.has(key) || before.has(key));
+}
+
+/**
+ * The stops only the timetable knows, with those already so in the table that no trip of
+ * this GTFS calls at: their line is missing from it, not come into the real time.
+ * @param {Set<string>} scheduleOnly `stopsServedOnlyBy`
+ * @param {Set<string>} served `stopsWithDepartures`
+ * @param {{ stops: any[][] }} [known] the table as it is
+ */
+export function keepScheduleOnly(scheduleOnly, served, known) {
+  const kept = (known?.stops ?? [])
+    .filter((stop) => stop[6] === 1 && !stop[4].some((id) => served.has(id)))
+    .flatMap((stop) => stop[4]);
+  return new Set([...scheduleOnly, ...kept]);
+}
+
 const DAY_MS = 24 * 60 * 60_000;
 
 /** "20261231" as the UTC noon of that day, in ms. */
@@ -487,10 +553,14 @@ export async function buildQuiet({ calendar, exceptions, trips, stopTimes, timeZ
 
 async function main() {
   const { url, stopName } = NETWORK.gtfs;
-  console.log(`Downloading ${url}…`);
-  const response = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
-  if (!response.ok) throw new Error(`${url} answered HTTP ${response.status}`);
-  const entries = zipEntries(Buffer.from(await response.arrayBuffer()));
+  const file = process.argv[2];
+  const download = async () => {
+    console.log(`Downloading ${url}…`);
+    const response = await request(url, { timeoutMs: 10 * 60_000 });
+    if (!response.ok) throw new Error(`${url} answered HTTP ${response.status}`);
+    return Buffer.from(await response.arrayBuffer());
+  };
+  const entries = zipEntries(file ? readFileSync(file) : await download());
   const textOf = (name) => {
     const entry = entries.get(name);
     if (!entry) throw new Error(`${name} missing from the archive`);
@@ -505,15 +575,21 @@ async function main() {
   };
 
   const generated = new Date().toISOString().slice(0, 10);
-  const scheduleOnly = NETWORK.gtfs.scheduleOnlyRoutes?.length
-    ? await stopsServedOnlyBy(textOf('trips.txt'), stopTimes(), NETWORK.gtfs.scheduleOnlyRoutes)
-    : new Set();
+  const { departed, served } = await stopsWithDepartures(stopTimes());
   // A network may leave some stops out (Rome: those marked out of service).
   const keepStop = NETWORK.gtfs.keepStop ?? (() => true);
   const table = 'gtfs/stops.json';
   const known = existsSync(table) ? JSON.parse(readFileSync(table, 'utf8')) : undefined;
+  const scheduleOnly = NETWORK.gtfs.scheduleOnlyRoutes?.length
+    ? keepScheduleOnly(
+        await stopsServedOnlyBy(textOf('trips.txt'), stopTimes(), NETWORK.gtfs.scheduleOnlyRoutes),
+        served,
+        known,
+      )
+    : new Set();
   const rows = read('stops.txt').filter(keepStop);
   const { stops, shared } = buildStops(rows, stopName, scheduleOnly, known);
+  const noDeparture = buildNoDeparture(stops, departed, known);
   const routeTable = 'gtfs/routes.json';
   const routes = buildRoutes(
     read('routes.txt'),
@@ -526,7 +602,7 @@ async function main() {
     table,
     `{"generated":"${generated}","source":${JSON.stringify(url)},"terms":${JSON.stringify(NETWORK.gtfs.termsUrl)},"stops":[\n` +
       stops.map((stop) => JSON.stringify(stop)).join(',\n') +
-      `\n]${Object.keys(shared).length > 0 ? `,"shared":${JSON.stringify(shared)}` : ''}}\n`,
+      `\n],"noDeparture":${JSON.stringify(noDeparture)}${Object.keys(shared).length > 0 ? `,"shared":${JSON.stringify(shared)}` : ''}}\n`,
   );
   writeFileSync(
     routeTable,
@@ -550,7 +626,7 @@ async function main() {
     console.log(`Kept, though not in the GTFS any more: ${gone.map(([key]) => key).join(', ')}`);
   }
   console.log(
-    `${stops.length} stops (${Object.keys(shared).length} codes shared by several stops, ${stops.filter((stop) => stop[6]).length} timetable only), ` +
+    `${stops.length} stops (${Object.keys(shared).length} codes shared by several stops, ${stops.filter((stop) => stop[6]).length} timetable only, ${noDeparture.length} without departure), ` +
       `${Object.keys(routes).length} routes, ${quiet.periods.length} periods without service ` +
       `until ${quiet.until} written to gtfs/`,
   );

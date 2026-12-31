@@ -44,7 +44,13 @@ key setting, button and message.
 - the feeds may be withdrawn (the terms reserve action against "improper
   use"): a web page served in place of a feed (`startsWithMarkup`, an HTML
   type) fails the read, never "no departure" nor "Normal";
-- `stop_times.txt` is 363 MB inflated: `scripts/update-stops.mjs` streams it.
+- `stop_times.txt` is 363 MB inflated: `scripts/update-stops.mjs` streams it;
+- the site may put an anti-robot wall in front of the feeds (2026-12-31: a 302 to another
+  host, then HTTP 477): `NETWORK.sameHostRedirects` never follows it, any 4xx but 404, 408
+  and 410 is a refusal, tried again about once an hour. **Never work around it** (no other
+  User-Agent, cookie nor browser);
+- `realtime.timetableBackup`: the timetable replaces a feed refused or down;
+- `realtime.wrongDelays`: the `delay` of the feed is checked against the timetable.
 
 **Design goal: usable by somebody who is not technical.** Nothing to type to
 start: the house location (`location: true`) gives the suggested stops, there
@@ -69,7 +75,7 @@ npm test               # node --test --test-timeout=60000, no network access
 npm run lint           # eslint
 npm run format         # prettier --write .
 npm run format:check   # what CI checks
-npm run update-stops   # regenerate gtfs/ from the static GTFS (network)
+npm run update-stops   # regenerate gtfs/ from the static GTFS (network, or -- <file.zip>)
 node scripts/mutants.mjs   # mutants of scripts/mutants.json: each must fail the suite
 npx github:GladysAssistant/integration-store .   # store admission checks
 ```
@@ -200,6 +206,15 @@ What holds the two sources together:
 - **What is unknown is said** (`incomplete`, or an error with a `userMessage`), never
   "no departure": timetable down, run out, not covering today
   (`NETWORK.timetableLandmark` tells it from a quiet stop).
+- **A feed refused or down** (`timetableBackup`): the last good read stands in for 5
+  minutes, then the timetable alone shows and the board carries `realtimeDown`
+  (`{ refused, note }`), which the summary, the widget, the action and the status line
+  say. Both missing: an error, "departures unknown".
+- **A timetable at its end** (`hasEnded`): Transitous gives the whole timetable, so nothing
+  at all later at a stop where buses do leave means that it was not renewed: unknown.
+  `gtfs/stops.json` lists the stops nothing leaves from (`noDeparture`: the arrival
+  platforms of the metro, the closed stops), where "no departure" is true. Without that
+  list (the sisters) only the landmark tells.
 - **The metro stations** (`scheduleOnly`) read the timetable alone, every 2 minutes, from
   the same half-hour cache.
 - **The sisters share this code.** What differs is in `src/network.js`.
