@@ -28,7 +28,7 @@ under the Apache License 2.0.
 ## Data
 
 This product includes data derived from the static GTFS of the public
-transport of Rome (gtfs/stops.json, gtfs/routes.json).
+transport of Rome (gtfs/stops.json, gtfs/routes.json, gtfs/quiet.json).
 
 Source: Roma Capitale – Roma Servizi per la Mobilità, "Dati del Trasporto
 Pubblico (GTFS) del Comune di Roma", published on dati.comune.roma.it
@@ -41,8 +41,8 @@ Licence: Creative Commons Attribution-ShareAlike 4.0 International
 
 Changes made: the stop table keeps the stop code, name (written in mixed
 case), position and GTFS stop_id of each stop, marks the stops only the metro
-serves, and keeps the short name of each route. The stop table
-(gtfs/stops.json, gtfs/routes.json) is an adaptation of the data and is
+serves, keeps the short name of each route, and lists the days without any
+departure. The stop table (gtfs/stops.json, gtfs/routes.json, gtfs/quiet.json) is an adaptation of the data and is
 licensed under the same licence, CC BY-SA 4.0; the "terms" field of each file
 says so. At run time, alert texts are folded on one line. The data are
 provided "as is", without warranty: Roma Mobilità gives them as a travel aid

@@ -17,7 +17,7 @@ per la Mobilità, Atac or the Roma TPL operators. Data: the static GTFS
 service alerts (keyless), all under **CC BY-SA 4.0** (Roma Capitale;
 attribution in the docs and the status line; the shipped stop table stays
 under CC BY-SA 4.0, its `terms` field says so), and Transitous (directions,
-stop descriptions, the metro timetable). **No key anywhere. No logo, and no
+stop descriptions, the timetable). **No key anywhere. No logo, and no
 brand names anything the integration shows** (store name "Rome Transit",
 device prefix "Rome – ", messages say "Rome GTFS"); Atac and Roma Mobilità are
 only written in the attribution and the trademark notice. A test locks it.
@@ -89,10 +89,12 @@ src/configLoader.js           getConfig() on `connected`, tried again until it a
 src/api/http.js               fetch with timeout, User-Agent, pause per source (/data), bounded bodies
 src/api/stops.js              the stop table (gtfs/): code → stop_ids, search, nearby, route labels
 src/api/gtfsRealtime.js       minimal GTFS-Realtime decoder (watched stops only; alerts)
-src/api/realtime.js           operator feeds (key or open): departures, feed caches, errors
+src/api/board.js              the board of a stop: the feed completed with the timetable
+src/api/realtime.js           operator feeds (key or open): reads, caches, dead feeds, errors
+src/api/quietDays.js          the days without any bus (gtfs/quiet.json), "no departure" for sure
 src/api/lines.js              line status from the service alerts (GTFS-RT or translated JSON)
 src/api/bikes.js              bike share GBFS client, per-cycle cache, station search
-src/api/transitous.js         Transitous: departures of a stop code, descriptions
+src/api/transitous.js         Transitous: timetable of a stop code (30 min cache), descriptions
 src/status.js                 the connection status line: what the user must do next
 src/devices/index.js          device registry (typed + suggested + created) + manifest actions
 src/devices/suggestions.js    the stops and bike stations closest to the house
@@ -126,7 +128,8 @@ cards.
   (68.6 MB, rebuilt daily, 301 to `/wp-content/uploads/shared/`; also on
   dati.comune.roma.it, dataset `c_h501-d-9000`, CC BY-SA 4.0, organisation
   Roma Servizi per la Mobilità). 2026-12-20: 8,348 stops, `stop_code` =
-  `stop_id`, no station rows; 438 routes of 5 agencies (Atac `OP1`, and the
+  `stop_id`, no station rows (8,346 in the table on 2026-12-31, those of the former
+  timetables kept); 438 routes of 5 agencies (Atac `OP1`, and the
   Roma TPL companies `OP265`, `BIS`, `SAP`, `TUS`), every one in the real time.
 - **Routes**: `route_id` equals the short name, zeros included ("05", "089",
   "nMB", "C3"). Trams: 2, 3, 5, 8, 14, 19 (and RMG, the Roma-Giardinetti
@@ -135,6 +138,16 @@ cards.
   Content-Type on the final answer, 160-280 KB, rebuilt about every 60-90 s
   (Last-Modified). Header in true UTC. 2026-12-20: 3,664 of 3,664 stop time
   updates named a stop_id and a route_id of the static GTFS; no metro trip.
+  Read on 2026-12-30 and 31 (15 reads, 23:20 to 05:52 UTC): `start_date` is the day of
+  service, also after midnight; 181 calls of about 82,000 were a whole day off; stops
+  still ahead of the vehicle are missing from some trips and come back later, and stops
+  not listed yet are mostly those already passed, so neither `skipsStops` nor
+  `listsEveryStop` is set; the header was 33 s old at most; no trip at all from 03:07 to
+  04:22 local time.
+- **The static GTFS** built on 2026-12-30 covers 2026-11-30 to 2027-02-03, without
+  `calendar.txt`; every day has departures (`gtfs/quiet.json` is empty); the latest time is
+  33:20. Routes come and go (the trams 5, 14 and 19 were not in it): `update-stops` keeps
+  the labels of the table.
   VehiclePositions exists, unused.
 - **Line status**: `.../rome_rtgtfs_service_alerts_feed.pb`, rebuilt every
   5 minutes (stale after 20). 104 alerts on 2026-12-20, Italian only, route-only
@@ -149,15 +162,57 @@ cards.
 - **The decoder** (`src/api/gtfsRealtime.js`) is the sisters' one,
   cross-checked against `gtfs-realtime-bindings` 2.2.0. Re-run such a check
   if you touch the wire-format code.
-- **Transitous**: ids are `it-Lazio-Rome_<stop_id>`, Rome bus real time
-  included (`realTime: true`), metro as timetable; trip ids carry a date before
-  the prefix. Usage policy: open-source non-commercial, User-Agent with a
+- **Transitous**: ids are `it-Lazio-Rome_<stop_id>`; trip ids carry the day of service
+  and the start time before the prefix ("20261231_25:00" after midnight). On 2026-12-31 it
+  had another edition of the archive for some routes (62, 85, 492, 590, n66: other trip
+  ids, the same start times, minutes 3 apart), which `pairCalls` pairs by the start time;
+  nothing after 2027-02-03 yet. Usage policy: open-source non-commercial, User-Agent with a
   contact, stay light — keep the caches.
 - **Politeness** (`src/api/http.js`): every request names the integration;
   a 429, a 5xx or no answer pauses that source (origin + path) for 1 minute
-  doubling to 6 hours, never shorter than `Retry-After` (capped at 6 h);
+  doubling to 6 hours (requests in flight together count once), never shorter than `Retry-After` (capped at 6 h);
   pauses run on the monotonic clock and are saved in `/data/pauses.json`
   dated on the wall clock; bodies are read up to 8 MB (errors 64 KB).
+
+## The board of a stop (`src/api/board.js`)
+
+What holds the two sources together:
+
+- **One bus, one departure.** `pairCalls` pairs each call of the feed with a call of
+  the timetable: trip_id and day of service, then, for a trip_id the timetable does not
+  have, the start time of the trip, the planned minute (when the feed gives `delay`), the
+  nearest one of the route within 10 minutes. The calls of a loop are paired in order.
+  `run` is the timetable's name of the bus, whichever source shows it, `planned` which of
+  its calls: the scenes follow both.
+- **A scheduled departure is hidden** when its run is cancelled, skips the stop, is
+  followed past it, or was given here a time that is now over (`lastSeen`).
+- **A vehicle knows better than its copy** (`withoutCopies`): for the same trip, stop and
+  `stop_sequence`, the update with a vehicle is the one shown.
+- **The last stop a trip lists is its terminus**, unless the timetable has the trip
+  leave from there.
+- **The times of the feed are set on the right day first** (`onTheRightDay`,
+  `src/network.js`, called by `src/api/realtime.js` through `realtime.tidyTripUpdates`):
+  around midnight some calls, mostly the first one listed, are a whole day off, their
+  `delay` with them or not. No call of the feed is 12 hours from its header.
+- **An empty feed** right after one with trips is a failed read for 5 minutes (the last
+  good read stands in), then it is believed and the timetable alone shows: the feed is
+  empty for about an hour every night while the night buses run.
+- **What is unknown is said** (`incomplete`, or an error with a `userMessage`), never
+  "no departure": timetable down, run out, not covering today
+  (`NETWORK.timetableLandmark` tells it from a quiet stop).
+- **The metro stations** (`scheduleOnly`) read the timetable alone, every 2 minutes, from
+  the same half-hour cache.
+- **The sisters share this code.** What differs is in `src/network.js`.
+
+## The scenes "departure approaching"
+
+Gladys compares an event only with the fields **stored in the scene**
+(`server/lib/scene/scene.triggers.js`): a field added to a trigger later matches every
+value in the scenes made before, `required` or not. So `departure_approaching` never
+gets a new field that splits its events: it stays "tracked live", and the choice is on
+`departure_approaching_tracking`. The metro stations, which the feed never has, always
+started the first one by their timetable: they still do (`timetableOnly`,
+src/scenes/triggers.js). `test/approaching.test.js` checks both.
 
 ## Conventions
 

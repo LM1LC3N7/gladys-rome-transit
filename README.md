@@ -4,9 +4,9 @@ External integration for [Gladys Assistant](https://gladysassistant.com) that
 brings the public transport of Rome (Italy) into your smart home, from the
 open data of Roma Capitale:
 
-- **next bus and tram departures in real time** for every stop, and the
-  **timetable of the metro** stations (the metro has no real time in the open
-  feed);
+- **next bus and tram departures** for every stop, in real time, completed with
+  the timetable, and the **timetable of the metro** stations (the metro has no
+  real time in the open feed);
 - **status of the six tram lines** (2, 3, 5, 8, 14, 19), from the open
   service alerts (written in Italian).
 
@@ -32,13 +32,13 @@ User documentation: [français](docs/fr.md) · [English](docs/en.md).
 
 ## What you get in Gladys
 
-| Kind                  | Content                                                                                   |
-| --------------------- | ----------------------------------------------------------------------------------------- |
-| Devices               | one per stop (minutes to wait, route, summary), one for the tram lines (status + message) |
-| Dashboard widgets     | departures board, tram line status                                                        |
-| Scene triggers        | departure approaching (1–15 min), line disrupted / restored / notice                      |
-| Scene actions         | read the next departures of a stop, read the status of a line                             |
-| Configuration buttons | find a stop by name                                                                       |
+| Kind                  | Content                                                                                              |
+| --------------------- | ---------------------------------------------------------------------------------------------------- |
+| Devices               | one per stop (minutes to wait, route, summary), one for the tram lines (status + message)            |
+| Dashboard widgets     | departures board, tram line status                                                                   |
+| Scene triggers        | departure approaching (1–15 min), tracked live or also scheduled, line disrupted / restored / notice |
+| Scene actions         | read the next departures of a stop, read the status of a line                                        |
+| Configuration buttons | find a stop by name                                                                                  |
 
 Requires Gladys **5.3.0** or later.
 
@@ -55,8 +55,9 @@ Requires Gladys **5.3.0** or later.
 - **Departures**: the GTFS-Realtime trip updates
   (`rome_rtgtfs_trip_updates_feed.pb`, open, no key), read once a minute for
   every watched stop at once (never under 60 s: the feed is rebuilt about
-  every minute). A stop only the metro serves shows the timetable from
-  Transitous.
+  every minute), completed with the timetable of each stop from
+  [Transitous](https://transitous.org/sources/), asked once every half hour. A stop
+  only the metro serves shows the timetable alone.
 - **Tram line status**: the GTFS-Realtime service alerts
   (`rome_rtgtfs_service_alerts_feed.pb`), every 5 minutes (rebuilt every 5
   minutes). A header older than 20 minutes, or ahead of now, makes every line
@@ -64,7 +65,8 @@ Requires Gladys **5.3.0** or later.
 - **A feed withdrawn**: the data may be withdrawn by its publisher. A missing
   file, an error or a web page in place of a feed is never "no departure" nor
   "Normal": after 3 failed reads or 5 minutes, the devices show unknown values
-  and the status line says it.
+  and the status line says it. When the timetable is missing, the board says that it is
+  incomplete.
 - **Directions and stop descriptions**: [Transitous](https://transitous.org/sources/).
 - **Politeness**: a User-Agent naming the integration, one read of each feed
   per interval whatever the number of stops, bodies bounded (8 MB), and a
@@ -118,14 +120,15 @@ for the architecture and the conventions.
   list keeps the codes, names (written in mixed case), positions and stop_ids
   of the stops and the short names of the routes, and marks the stops only the
   metro serves; alert texts are folded on one line. The stop list
-  (`gtfs/stops.json`, `gtfs/routes.json`) is shared under the same licence,
+  (`gtfs/stops.json`, `gtfs/routes.json`, `gtfs/quiet.json`) is shared under the same licence,
   CC BY-SA 4.0. Provided "as is", without warranty; no endorsement implied.
 - Atac, Roma Mobilità and their logos are or may be trademarks of their
   owners; this integration is unofficial, not affiliated with nor endorsed by
   them.
-- Directions and stop descriptions: [Transitous](https://transitous.org/sources/)
-  (free community service; the integration sends a User-Agent naming it and
-  caches every description for a day).
+- Timetable, directions and stop descriptions: [Transitous](https://transitous.org/sources/)
+  (free community service; the integration sends a User-Agent naming it, asks
+  for the timetable of a stop every half hour, and caches every description for
+  a day).
 - Code: Apache License 2.0. Parts of `src/devices/` are adapted from
   [prohand/gladys-transport-commun-lyonnais](https://github.com/prohand/gladys-transport-commun-lyonnais)
   (Apache-2.0), see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

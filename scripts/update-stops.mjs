@@ -1,6 +1,6 @@
 // -----------------------------------------------------------------------------
-// Regenerate gtfs/stops.json and gtfs/routes.json from the operator's static
-// GTFS (`npm run update-stops`).
+// Regenerate gtfs/stops.json, gtfs/routes.json and gtfs/quiet.json from the
+// operator's static GTFS (`npm run update-stops`).
 //
 // Why a table shipped with the image rather than a lookup at run time: the
 // number riders know is the stop CODE written on the sign ("Stop #50040"),
@@ -10,16 +10,19 @@
 // container to read a 2 MB file out of it. The table also makes the stop
 // search and the "near my home" suggestions instant and free of any request.
 //
-// Stop ids and codes are stable across the operator's schedule changes; run
-// this script before a release when the operator adds stops (a code missing
-// from the table is reported to the user as unknown).
+// Run this script before a release when the operator adds stops (a code missing
+// from the table is reported to the user as unknown). The key of a stop is the id
+// of the devices of the users: a stop already in the table keeps it, whatever the
+// operator does of its code (another network gave new ones to nearly all its stops
+// in one GTFS), and stays when the GTFS has it no more. A platform added to a station
+// joins it.
 //
 // No dependency: the archive is read with a minimal ZIP reader (central
 // directory + raw inflate, both in node:zlib's reach) and a CSV parser that
 // handles the quoted fields of GTFS.
 // -----------------------------------------------------------------------------
 
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createInflateRaw, inflateRawSync } from 'node:zlib';
 import { Readable } from 'node:stream';
 import { NETWORK } from '../src/network.js';
@@ -129,7 +132,7 @@ export function parseCsv(text) {
  * @param {Record<string, string>} route
  */
 export function routeLabel(route) {
-  // A network may name some routes its own way (YRT: "Viva Blue"; Rome keeps its zeros).
+  // A network may name some routes its own way (YRT: "Viva Blue").
   const own = NETWORK.gtfs.routeLabel?.(route);
   if (own) return own;
   const short = (route.route_short_name ?? '').replace(/^0+(?=.)/, '');
@@ -137,13 +140,28 @@ export function routeLabel(route) {
 }
 
 /**
- * The stop table: one entry per stop code.
+ * The stop_id behind the one a GTFS made of two services gives a stop whose
+ * description changed in between: "1312_merged_2244237" and "1312_merged_2244243"
+ * are the 1312 of the real-time feed.
+ */
+const ownId = (id) => id.replace(/_merged_\d+$/, '');
+
+/** A row that is a stop or a platform, neither a station nor one of its entrances. */
+const isStop = (row) => ['', '0'].includes(row.location_type ?? '');
+const isStation = (row) => row.location_type === '1';
+
+/**
+ * The stop table: one entry per stop.
  *
  * A code may cover several GTFS stops: the platforms of a station share the
  * station's code at OC Transpo, and a station row (location_type 1) stands
  * for its platforms. `ids` lists every stop_id the real-time feed may use for
  * the code; `query` the ids to ask Transitous (the station when there is
  * one: Transitous answers for a station with the departures of its platforms).
+ * A platform with a code of its own is a stop too, next to its station.
+ *
+ * Several stops of one code with no station nor common parent are not one place:
+ * each gets the key `<code>-<stop_id>`, and `shared` lists the keys behind the code.
  *
  * A 7th element, 1, marks a code whose every stop_id is in `scheduleOnly`:
  * the real-time feed leaves it out, its departures are the timetable.
@@ -151,53 +169,112 @@ export function routeLabel(route) {
  * @param {Record<string, string>[]} rows of stops.txt
  * @param {(row: Record<string, string>) => string} stopName
  * @param {Set<string>} [scheduleOnly] stop_ids the real-time feed leaves out
- * @returns {([string, string, number, number, string[], string[]] |
- *   [string, string, number, number, string[], string[], 1])[]}
- *   [code, name, lat, lon, ids, query, scheduleOnly?]
+ * @param {{ stops: (string | number | string[])[][], shared?: Record<string, string[]> }}
+ *   [known] the table as it is: its stops keep their key, found by their stop_ids
+ * @returns {{ stops: (string | number | string[])[][], shared: Record<string, string[]> }}
+ *   stops: [key, name, lat, lon, ids, query, scheduleOnly?]
  */
-export function buildStops(rows, stopName, scheduleOnly = new Set()) {
-  const byCode = new Map();
+export function buildStops(rows, stopName, scheduleOnly = new Set(), known = { stops: [] }) {
   const children = new Map();
   for (const row of rows) {
     // A station stands for its platforms (location_type 0), not for its
     // entrances (2): only a platform has departures.
-    if (row.parent_station && ['', '0'].includes(row.location_type ?? '')) {
-      const list = children.get(row.parent_station) ?? [];
-      list.push(row.stop_id);
-      children.set(row.parent_station, list);
-    }
-    // Entrances, generic nodes and boarding areas have no departures.
-    if (!row.stop_code || !['', '0', '1'].includes(row.location_type ?? '')) continue;
-    const list = byCode.get(row.stop_code) ?? [];
-    list.push(row);
-    byCode.set(row.stop_code, list);
+    if (!row.parent_station || !isStop(row)) continue;
+    children.set(row.parent_station, [...(children.get(row.parent_station) ?? []), row.stop_id]);
   }
-  const stops = [];
-  for (const [code, group] of byCode) {
-    const station = group.find((row) => row.location_type === '1');
-    const main = station ?? group[0];
-    const ids = new Set(group.map((row) => row.stop_id));
-    if (station) {
-      for (const child of children.get(station.stop_id) ?? []) ids.add(child);
-    }
-    const parents = new Set(group.map((row) => row.parent_station || row.stop_id));
-    const query = station
-      ? [station.stop_id]
-      : parents.size === 1 && group.length > 1
-        ? [...parents]
-        : group.map((row) => row.stop_id);
+  /** The stop_ids of some rows, with the platforms of the stations among them. */
+  const idsOf = (group) =>
+    group.flatMap((row) => [
+      row.stop_id,
+      ...(isStation(row) ? (children.get(row.stop_id) ?? []) : []),
+    ]);
+
+  const shared = Object.fromEntries(
+    Object.entries(known.shared ?? {}).map(([code, keys]) => [code, [...keys]]),
+  );
+  const entryOf = (key, main, ids, query) => {
     const entry = [
-      code,
+      key,
       stopName(main),
       Number(Number(main.stop_lat).toFixed(6)),
       Number(Number(main.stop_lon).toFixed(6)),
-      [...ids],
+      ids,
       query,
     ];
-    if ([...ids].every((id) => scheduleOnly.has(id))) entry.push(1);
-    stops.push(entry);
+    if (ids.every((id) => scheduleOnly.has(id))) entry.push(1);
+    return entry;
+  };
+
+  const byOwnId = new Map();
+  for (const row of rows) {
+    byOwnId.set(ownId(row.stop_id), [...(byOwnId.get(ownId(row.stop_id)) ?? []), row]);
   }
-  return stops.sort((a, b) => a[0].localeCompare(b[0], 'en', { numeric: true }));
+  const knownKeys = new Set(known.stops.map(([key]) => key));
+  /** The stop_ids that need no entry of their own. */
+  const placed = new Set();
+  const stops = known.stops.map((old) => {
+    const [key, , , , ids, query] = old;
+    const code = key.split('-')[0];
+    const all = [...new Set(ids.map(ownId))].flatMap((id) => byOwnId.get(id) ?? []);
+    const stations = all.filter(isStation).map((row) => row.stop_id);
+    const isPlatform = (row) => isStop(row) && stations.length > 0;
+    // A platform given to another station leaves this one.
+    const found = all.filter((row) => !isPlatform(row) || stations.includes(row.parent_station));
+    if (found.length === 0) return old;
+    // A platform added under the code of its station, or of the platforms next to it.
+    const parents = new Set([...stations, ...found.map((row) => row.parent_station)]);
+    parents.delete('');
+    const added = (parents.size > 0 ? rows : []).filter(
+      (row) => isStop(row) && row.stop_code === code && parents.has(row.parent_station),
+    );
+    for (const row of [...found, ...added]) {
+      // A platform of a station with a code of its own is a stop too.
+      if (!isPlatform(row) || !row.stop_code || row.stop_code === code) placed.add(row.stop_id);
+    }
+    // The description the key comes from, when the GTFS has several.
+    const main = found.find((row) => row.stop_code === code) ?? found[0];
+    const given = idsOf([...found, ...added]);
+    const kept = ids.filter((id) => id === ownId(id) && !all.some((row) => row.stop_id === id));
+    // The feed says "1312", Transitous one or the other of the merged ids, whichever
+    // is asked. A parent without a code of its own may be asked too.
+    return entryOf(
+      key,
+      main,
+      [...new Set([...kept, ...given])],
+      query.every((id) => given.includes(id) || parents.has(id)) ? query : [main.stop_id],
+    );
+  });
+
+  const byCode = new Map();
+  for (const row of rows) {
+    // Entrances, generic nodes and boarding areas have no departures.
+    if (placed.has(row.stop_id) || !row.stop_code || !(isStop(row) || isStation(row))) continue;
+    byCode.set(row.stop_code, [...(byCode.get(row.stop_code) ?? []), row]);
+  }
+  for (const [code, group] of byCode) {
+    const station = group.find(isStation);
+    const parents = new Set(group.map((row) => row.parent_station));
+    const oneParent = parents.size === 1 && !parents.has('') && !parents.has(undefined);
+    // A code of the table is not given to another stop.
+    const taken = knownKeys.has(code) || Object.hasOwn(shared, code);
+    if (!taken && (group.length === 1 || station || oneParent)) {
+      const ids = [...new Set(idsOf(group))];
+      const query = station ? [station.stop_id] : group.length > 1 ? [...parents] : ids;
+      stops.push(entryOf(code, station ?? group[0], ids, query));
+      continue;
+    }
+    shared[code] ??= [];
+    for (const row of group) {
+      const key = `${code}-${row.stop_id}`;
+      shared[code].push(key);
+      stops.push(entryOf(key, row, [...new Set(idsOf([row]))], [row.stop_id]));
+    }
+  }
+  const byKey = (a, b) => a.localeCompare(b, 'en', { numeric: true });
+  return {
+    stops: stops.sort((a, b) => byKey(a[0], b[0])),
+    shared: Object.fromEntries(Object.entries(shared).sort(([a], [b]) => byKey(a, b))),
+  };
 }
 
 /**
@@ -205,15 +282,19 @@ export function buildStops(rows, stopName, scheduleOnly = new Set()) {
  * route_id takes it. Calgary Transit versions its route_ids ("201-20786",
  * "201-20801" are the Red Line of two service periods) while its real-time
  * feeds name the route by its short name ("201").
+ * A route of the table that the GTFS has no more keeps its label: a tram line leaves it
+ * for the time of the works (5, 14 and 19 in the GTFS of 2026-12-30), and comes back.
  * @param {Record<string, string>[]} rows routes.txt
+ * @param {Record<string, string>} [known] the table as it is
  * @returns {Record<string, string>}
  */
-export function buildRoutes(rows) {
+export function buildRoutes(rows, known = {}) {
   const routes = new Map(rows.map((route) => [route.route_id, routeLabel(route)]));
   for (const route of rows) {
     const short = route.route_short_name ?? '';
     if (short && !routes.has(short)) routes.set(short, routeLabel(route));
   }
+  for (const [id, label] of Object.entries(known)) if (!routes.has(id)) routes.set(id, label);
   return Object.fromEntries(
     [...routes].sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true })),
   );
@@ -221,13 +302,13 @@ export function buildRoutes(rows) {
 
 /**
  * The lines of a text stream, one by one, without holding the whole text.
- * @param {AsyncIterable<Buffer | string>} stream
+ * @param {AsyncIterable<Buffer | string> | string} stream
  * @returns {AsyncGenerator<string>}
  */
 export async function* lines(stream) {
   let rest = '';
   const decoder = new TextDecoder();
-  for await (const chunk of stream) {
+  for await (const chunk of typeof stream === 'string' ? [stream] : stream) {
     rest += typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
     let end = rest.indexOf('\n');
     let start = 0;
@@ -249,7 +330,7 @@ export async function* lines(stream) {
  * never quoted in practice; a quoted line would only be missed, not misread.
  *
  * @param {string} trips the text of trips.txt
- * @param {AsyncIterable<Buffer | string>} stopTimes the stream of stop_times.txt
+ * @param {AsyncIterable<Buffer | string> | string} stopTimes the stream of stop_times.txt
  * @param {string[]} routeIds
  * @returns {Promise<Set<string>>}
  */
@@ -280,29 +361,128 @@ export async function stopsServedOnlyBy(trips, stopTimes, routeIds) {
   return new Set([...inside].filter((stop) => !outside.has(stop)));
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+
+/** "20261231" as the UTC noon of that day, in ms. */
+const noonOf = (date) =>
+  Date.UTC(Number(date.slice(0, 4)), Number(date.slice(4, 6)) - 1, Number(date.slice(6, 8)), 12);
+const dateOf = (ms) => new Date(ms).toISOString().slice(0, 10).replaceAll('-', '');
+
 /**
- * The routes of the operator's own agencies, and the stops that only the
- * other agencies serve (a regional archive: Adelaide's lists the country
- * coaches the real-time feed never names). A stop served by both stays.
- *
- * @param {Record<string, string>[]} agencies rows of agency.txt
- * @param {Record<string, string>[]} routes rows of routes.txt
- * @param {string} trips the text of trips.txt
- * @param {AsyncIterable<Buffer | string>} stopTimes the stream of stop_times.txt
- * @param {(agency: Record<string, string>) => boolean} ownAgency
- * @returns {Promise<{ routeRows: Record<string, string>[], foreignOnly: Set<string> }>}
+ * The moment the times of a day of service count from: 12 hours before its noon, as GTFS
+ * says (not midnight, the days the clocks change).
+ * @param {string} date "20261231"
+ * @param {string} timeZone
+ * @returns {number} ms
  */
-export async function ownNetwork(agencies, routes, trips, stopTimes, ownAgency) {
-  const own = new Set(agencies.filter(ownAgency).map((agency) => agency.agency_id));
-  const foreign = routes.filter((route) => !own.has(route.agency_id));
-  return {
-    routeRows: routes.filter((route) => own.has(route.agency_id)),
-    foreignOnly: await stopsServedOnlyBy(
-      trips,
-      stopTimes,
-      foreign.map((route) => route.route_id),
-    ),
-  };
+function startOfService(date, timeZone) {
+  const noon = noonOf(date);
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+  }).formatToParts(noon);
+  const { year, month, day, hour, minute } = Object.fromEntries(
+    parts.map(({ type, value }) => [type, Number(value)]),
+  );
+  const offset = Date.UTC(year, month - 1, day, hour, minute) - noon;
+  return noon - offset - DAY_MS / 2;
+}
+
+/**
+ * The periods without any departure on the whole network: from the last time of the day of
+ * service before a day without service (it may be long after midnight) to the first one of
+ * the day after. A day without service at either end of the GTFS is not one: nothing says
+ * what comes before, or next.
+ *
+ * @param {{ calendar: Record<string, string>[], exceptions: Record<string, string>[],
+ *   trips: string, stopTimes: AsyncIterable<Buffer | string> | string, timeZone: string }} gtfs the rows of calendar.txt and
+ *   calendar_dates.txt, the texts of trips.txt and stop_times.txt (scanned line by line,
+ *   see `stopsServedOnlyBy`)
+ * @returns {{ until: string, periods: { days: string[], from: string, to: string }[] }}
+ *   `until`: the last day of the GTFS
+ */
+export async function buildQuiet({ calendar, exceptions, trips, stopTimes, timeZone }) {
+  const serviceOf = new Map(parseCsv(trips).map((trip) => [trip.trip_id, trip.service_id]));
+  /** The first and last times of each service, in seconds. */
+  const spans = new Map();
+  let tripColumn;
+  let timeColumns;
+  for await (const line of lines(stopTimes)) {
+    if (timeColumns === undefined) {
+      const columns = line
+        .replace(/^\uFEFF/, '')
+        .split(',')
+        .map((key) => key.trim());
+      tripColumn = columns.indexOf('trip_id');
+      timeColumns = ['arrival_time', 'departure_time'].map((key) => columns.indexOf(key));
+      continue;
+    }
+    if (!line) continue;
+    const fields = line.split(',');
+    const service = serviceOf.get(fields[tripColumn].trim());
+    for (const column of timeColumns) {
+      // Only the stops between two timed ones come without a time.
+      const [, hours, minutes, seconds] = /^\s*(\d+):(\d\d):(\d\d)\s*$/.exec(fields[column]) ?? [];
+      if (service === undefined || hours === undefined) continue;
+      const at = Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+      const [first, last] = spans.get(service) ?? [at, at];
+      spans.set(service, [Math.min(first, at), Math.max(last, at)]);
+    }
+  }
+
+  const added = exceptions.filter((row) => row.exception_type === '1').map((row) => row.date);
+  const bounds = [...calendar.flatMap((row) => [row.start_date, row.end_date]), ...added].sort();
+  const week = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const days = [];
+  for (let noon = noonOf(bounds[0]); noon <= noonOf(bounds.at(-1)); noon += DAY_MS) {
+    const date = dateOf(noon);
+    const services = new Set(
+      calendar
+        .filter(
+          (row) =>
+            row[week[new Date(noon).getUTCDay()]] === '1' &&
+            row.start_date <= date &&
+            date <= row.end_date,
+        )
+        .map((row) => row.service_id),
+    );
+    for (const row of exceptions) {
+      if (row.date !== date) continue;
+      if (row.exception_type === '1') services.add(row.service_id);
+      else services.delete(row.service_id);
+    }
+    const times = [...services].flatMap((service) => spans.get(service) ?? []);
+    const start = startOfService(date, timeZone);
+    days.push({
+      date,
+      first: start + Math.min(...times) * 1000,
+      last: start + Math.max(...times) * 1000,
+      served: times.length > 0,
+    });
+  }
+
+  const periods = [];
+  for (const [index, { date, served }] of days.entries()) {
+    if (served) continue;
+    const before = days.slice(0, index).filter((day) => day.served);
+    const after = days.slice(index).filter((day) => day.served);
+    if (before.length === 0 || after.length === 0) continue;
+    if (periods.at(-1)?.days.at(-1) === days[index - 1].date) {
+      periods.at(-1).days.push(date);
+      continue;
+    }
+    periods.push({
+      days: [date],
+      from: new Date(Math.max(...before.map(({ last }) => last))).toISOString(),
+      to: new Date(Math.min(...after.map(({ first }) => first))).toISOString(),
+    });
+  }
+  return { until: bounds.at(-1), periods };
 }
 
 async function main() {
@@ -311,63 +491,68 @@ async function main() {
   const response = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
   if (!response.ok) throw new Error(`${url} answered HTTP ${response.status}`);
   const entries = zipEntries(Buffer.from(await response.arrayBuffer()));
-  const read = (name) => {
-    const entry = entries.get(name);
-    if (!entry) throw new Error(`${name} missing from the archive`);
-    return parseCsv(entry().toString('utf8'));
-  };
-
-  const generated = new Date().toISOString().slice(0, 10);
-  const text = (name) => {
+  const textOf = (name) => {
     const entry = entries.get(name);
     if (!entry) throw new Error(`${name} missing from the archive`);
     return entry().toString('utf8');
   };
+  const read = (name) => parseCsv(textOf(name));
   // stop_times.txt is the big file: streamed, once per use.
   const stopTimes = () => {
     const entry = entries.get('stop_times.txt');
     if (!entry) throw new Error('stop_times.txt missing from the archive');
     return entry.stream();
   };
-  const tripsText = text('trips.txt');
+
+  const generated = new Date().toISOString().slice(0, 10);
   const scheduleOnly = NETWORK.gtfs.scheduleOnlyRoutes?.length
-    ? await stopsServedOnlyBy(tripsText, stopTimes(), NETWORK.gtfs.scheduleOnlyRoutes)
+    ? await stopsServedOnlyBy(textOf('trips.txt'), stopTimes(), NETWORK.gtfs.scheduleOnlyRoutes)
     : new Set();
-  // A regional feed also lists the routes of other operators (Adelaide's
-  // lists the country coaches): their routes and the stops only they serve
-  // are left out. Rome keeps every agency.
-  const { routeRows, foreignOnly } = NETWORK.gtfs.ownAgency
-    ? await ownNetwork(
-        read('agency.txt'),
-        read('routes.txt'),
-        tripsText,
-        stopTimes(),
-        NETWORK.gtfs.ownAgency,
-      )
-    : { routeRows: read('routes.txt'), foreignOnly: new Set() };
+  // A network may leave some stops out (Rome: those marked out of service).
   const keepStop = NETWORK.gtfs.keepStop ?? (() => true);
-  const stops = buildStops(
-    read('stops.txt').filter((row) => keepStop(row) && !foreignOnly.has(row.stop_id)),
-    stopName,
-    scheduleOnly,
+  const table = 'gtfs/stops.json';
+  const known = existsSync(table) ? JSON.parse(readFileSync(table, 'utf8')) : undefined;
+  const rows = read('stops.txt').filter(keepStop);
+  const { stops, shared } = buildStops(rows, stopName, scheduleOnly, known);
+  const routeTable = 'gtfs/routes.json';
+  const routes = buildRoutes(
+    read('routes.txt'),
+    existsSync(routeTable) ? JSON.parse(readFileSync(routeTable, 'utf8')).routes : {},
   );
-  const routes = buildRoutes(routeRows);
 
   mkdirSync('gtfs', { recursive: true });
   // One stop per line: the diff of a regeneration then reads stop by stop.
   writeFileSync(
-    'gtfs/stops.json',
+    table,
     `{"generated":"${generated}","source":${JSON.stringify(url)},"terms":${JSON.stringify(NETWORK.gtfs.termsUrl)},"stops":[\n` +
       stops.map((stop) => JSON.stringify(stop)).join(',\n') +
-      '\n]}\n',
+      `\n]${Object.keys(shared).length > 0 ? `,"shared":${JSON.stringify(shared)}` : ''}}\n`,
   );
   writeFileSync(
-    'gtfs/routes.json',
+    routeTable,
     `${JSON.stringify({ generated, source: url, terms: NETWORK.gtfs.termsUrl, routes }, null, 1)}\n`,
   );
+  const quiet = await buildQuiet({
+    // A GTFS has one of the two at least.
+    calendar: entries.has('calendar.txt') ? read('calendar.txt') : [],
+    exceptions: entries.has('calendar_dates.txt') ? read('calendar_dates.txt') : [],
+    trips: textOf('trips.txt'),
+    stopTimes: stopTimes(),
+    timeZone: read('agency.txt')[0].agency_timezone,
+  });
+  writeFileSync(
+    'gtfs/quiet.json',
+    `${JSON.stringify({ generated, source: url, terms: NETWORK.gtfs.termsUrl, ...quiet }, null, 1)}\n`,
+  );
+  const inGtfs = new Set(rows.map((row) => row.stop_id));
+  const gone = stops.filter(([, , , , ids]) => !ids.some((id) => inGtfs.has(id)));
+  if (gone.length > 0) {
+    console.log(`Kept, though not in the GTFS any more: ${gone.map(([key]) => key).join(', ')}`);
+  }
   console.log(
-    `${stops.length} stop codes (${stops.filter((stop) => stop[6]).length} timetable only), ` +
-      `${Object.keys(routes).length} routes written to gtfs/`,
+    `${stops.length} stops (${Object.keys(shared).length} codes shared by several stops, ${stops.filter((stop) => stop[6]).length} timetable only), ` +
+      `${Object.keys(routes).length} routes, ${quiet.periods.length} periods without service ` +
+      `until ${quiet.until} written to gtfs/`,
   );
 }
 

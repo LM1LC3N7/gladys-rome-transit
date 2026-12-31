@@ -117,6 +117,32 @@ export function foldText(text) {
     .trim();
 }
 
+const DAY_SECONDS = 24 * 60 * 60;
+
+/**
+ * The TripUpdates with every time on the right day. After midnight, the first stop a
+ * trip lists, and now and then others, comes a whole day too late or too early: 181 of
+ * some 82,000 calls in 15 reads of the night of 2026-12-30. The feed lists the next hours
+ * only, so a time more than 12 hours from its header is that error.
+ * @param {{ timestamp?: number, stopTimes: object[], runs: object[] }} feed
+ */
+export function onTheRightDay(feed) {
+  const { timestamp } = feed;
+  if (!timestamp) return feed;
+  const near = (time) =>
+    time ? time - Math.round((time - timestamp) / DAY_SECONDS) * DAY_SECONDS : time;
+  const event = (value) => value && { ...value, time: near(value.time) };
+  return {
+    ...feed,
+    stopTimes: feed.stopTimes.map((entry) => ({
+      ...entry,
+      arrival: event(entry.arrival),
+      departure: event(entry.departure),
+    })),
+    runs: feed.runs.map((run) => ({ ...run, nextScheduled: near(run.nextScheduled) })),
+  };
+}
+
 export const NETWORK = {
   /**
    * How the messages name the source of the data: the open feed, not an
@@ -179,6 +205,13 @@ export const NETWORK = {
   transitousPrefix: 'it-Lazio-Rome_',
 
   /**
+   * The stop whose timetable tells that Transitous covers today, when a quieter one says
+   * nothing (src/api/transitous.js): Colombo/Agricoltura, buses day and night, never more
+   * than 30 minutes without one in the whole GTFS (2026-11-30 to 2027-02-03).
+   */
+  timetableLandmark: '70656',
+
+  /**
    * The Rome real time, open: no key, no account. The TripUpdates cover the
    * buses and trams of every agency with the stop_ids, trip_ids and route_ids
    * of the static GTFS, rebuilt about every 60 s; the service alerts are
@@ -191,16 +224,16 @@ export const NETWORK = {
     tripUpdatesUrl: `${FEEDS}/rome_rtgtfs_trip_updates_feed.pb`,
     alertsUrl: `${FEEDS}/rome_rtgtfs_service_alerts_feed.pb`,
     /**
-     * The station whose timetable tells whether a TripUpdates feed without
-     * any trip can be true: Termini (05000, its bus terminal and night
-     * buses). Transitous listed departures there at 02:30 and 04:00 local
-     * (n5, n11, n46, nMB, nMB1… checked 2026-12-20): Rome never sleeps, so
-     * an empty feed is a doubtful read at any hour — unless the timetable
-     * itself expects nothing in the hour (src/api/realtime.js).
+     * What a trip leaves out (15 reads, night of 2026-12-30 to 31): the stops before the
+     * first one it lists are behind the vehicle (59,522 of 59,736), and those after may be
+     * missing for a while from a trip that serves them (a few stops, then the terminus).
+     * So neither `skipsStops` nor `listsEveryStop` is set: the timetable shows the latter.
      */
-    serviceProbe: '05000',
+    tidyTripUpdates: onTheRightDay,
     /** The TripUpdates are rebuilt about every 60 s: never read faster. */
     rebuildMs: 60_000,
+    /** A TripUpdates header older than this says nothing about now (33 s old at most, 2026-12-31). */
+    deadFeedSeconds: 30 * 60,
     /** The service alerts are rebuilt every 5 minutes: never read faster. */
     alertsRebuildMs: 5 * 60_000,
     /** An alerts header older than this (four missed rebuilds) says nothing about now. */

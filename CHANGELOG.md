@@ -10,6 +10,48 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+### Security
+
+- `ws` 8.23.4 in the lock (GHSA-rx28-c24h-x234, memory exhaustion through retained buffers;
+  dependency of the integration SDK).
+
+### Added
+
+- The timetable (Transitous) completes the real time: the buses and trams the feed does
+  not announce are listed too, marked "~". A stop no longer says "no departure" (999)
+  when one is due: 999 now means no departure, neither tracked nor scheduled. Each stop
+  asks Transitous once every half hour.
+- Scene trigger "Departure approaching (choice)": the choice of the departures that
+  count, tracked live only or also scheduled. The scenes made with "Departure
+  approaching" keep working unchanged: the buses and trams tracked live, the metro by its
+  timetable.
+- Scene variables "Tracked live (yes/no)" and "Tracked or scheduled", for both
+  triggers and for "Read the next departures", which also gets "Following one tracked
+  live".
+
+### Changed
+
+- Stop list of December 30: 14 stops added, 5 renamed, none removed.
+- "Read the next departures", the widget and the devices give a scheduled departure
+  when no tracked vehicle comes before it. The action fails when the list may miss the
+  route asked for, instead of answering "0 departure".
+- "Departure approaching" starts once per passage of a vehicle and number of minutes, even
+  when the estimate swings (a loop that comes back starts it again); never for a vehicle
+  already gone. An event Gladys refuses is sent once more.
+- The feed is empty for about an hour every night, while the night buses run: after 5
+  minutes the timetable alone shows, instead of "no data".
+
+### Fixed
+
+- "No departure" (999) at a stop where a bus was due within the hour.
+- Around midnight, the feed gives some times a whole day off: these buses were missing
+  from the list. They are set on the right day.
+- A vehicle ending its trip at the stop was listed as a departure.
+- A timetable that does not answer or does not cover today is said: "(incomplete
+  list)", or "departures unknown".
+- The logs hold neither the name of the house nor those of the stops.
+- Requests failing together no longer double the pause of a source each time.
+
 ## [0.1.1] - 2026-12-20
 
 ### Added

@@ -18,7 +18,7 @@ import {
   pickText,
 } from '../src/api/lines.js';
 import { clearRealtimeCache, RealtimeApiError } from '../src/api/realtime.js';
-import { decodeAlerts } from '../src/api/gtfsRealtime.js';
+import { decodeAlerts, GtfsRealtimeDecodeError } from '../src/api/gtfsRealtime.js';
 import { normalizeConfig } from '../src/config.js';
 import { foldText, NETWORK } from '../src/network.js';
 import { alertsFeed, lineAlert, routeOf } from './helpers/fixtures.js';
@@ -228,7 +228,7 @@ test('a web page instead of the feed (moved or withdrawn) is an error, never "No
     stubFetch({ [ALERTS]: route });
     await assert.rejects(fetchLineStatus(normalizeConfig(), { now: NOW_MS }), (err) => {
       assert.ok(err instanceof RealtimeApiError);
-      assert.match(err.userMessage.fr, /page web au lieu du flux Alerts/);
+      assert.match(err.userMessage.fr, /a disparu \(retiré ou déplacé\)/);
       return true;
     });
   }
@@ -241,11 +241,10 @@ test('a web page instead of the feed (moved or withdrawn) is an error, never "No
 test('a feed served base64-encoded (the JSON answer of the gateway) is an error, never "Normal"', async () => {
   const body = Buffer.from(alertsFeed([], NOW)).toString('base64');
   stubFetch({ [ALERTS]: { status: 200, body, headers: { 'Content-Type': 'application/json' } } });
-  await assert.rejects(fetchLineStatus(normalizeConfig(), { now: NOW_MS }), (err) => {
-    assert.ok(err instanceof RealtimeApiError);
-    assert.match(err.userMessage.fr, /JSON au lieu de GTFS-Realtime/);
-    return true;
-  });
+  await assert.rejects(
+    fetchLineStatus(normalizeConfig(), { now: NOW_MS }),
+    GtfsRealtimeDecodeError,
+  );
   // The same bytes without the JSON type still never read as "Normal".
   restoreFetch();
   stubFetch({ [ALERTS]: { status: 200, body } });

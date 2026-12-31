@@ -46,7 +46,8 @@ list of Gladys. You can rename them freely in Gladys.
 The **Tram line status** widget is added the same way.
 
 Departures tracked in real time are green. Scheduled times carry a **~** and
-are grey: "~12 min" means "scheduled in 12 minutes".
+are grey: "~12 min" means "scheduled in 12 minutes". When something is missing
+from the list, the card says it under the departures.
 
 ## Where the departures come from
 
@@ -59,17 +60,32 @@ are grey: "~12 min" means "scheduled in 12 minutes".
   December 2026). A stop only the metro serves (the stations, with numbers
   such as `AD12`) shows the **timetable**, from Transitous, every 2 minutes at
   most: the times carry a **~**.
-- **Directions and stop descriptions**: Transitous, a free community
-  service, asked about once a day per stop (a restart of the integration
-  asks again).
+- **Buses and trams not tracked**: the feed announces a vehicle only some time before it
+  passes, and leaves stops out of some trips. The timetable of the stop completes it
+  (grey, with a **~**). A vehicle shows once: as soon as it is tracked, its prediction
+  replaces the scheduled time. A bus late to leave its first stop goes off the list 30
+  seconds after its scheduled time, and comes back once it is tracked. A cancelled trip,
+  a vehicle gone by early and a vehicle ending its trip at your stop are not shown.
+- **At night**: the feed is empty for a while (from about 3:00 to 4:30, seen in December 2026) while the night buses run: the timetable alone shows, with its **~**.
+- **The timetable, the directions and the stop descriptions** come from
+  Transitous, a free community service. Each of your stops asks it once every
+  half hour (48 requests a day); a stop with a route filter at a busy terminal
+  asks up to three times more, to find a rare route. The suggested stops and
+  those you search are asked about once a day. A restart of the integration asks
+  again.
+- **If the timetable does not answer**, or does not cover today, the tracked
+  vehicles still show, with "(incomplete list)" in the summary. If none is
+  coming either, the stop says that the departures are unknown, never a wrong "no
+  departure". The timetable is asked again a few minutes later, then ever less often
+  while the failure lasts (6 hours apart at most). A stop refused while the others are
+  answered is asked again after 5 minutes, then 10, 20 and 30.
 - **Tram line status**: the open service alerts, read every 5 minutes (they
   are rebuilt every 5 minutes; 300 seconds is the shortest interval).
 
-**Data volume**: the trip updates file holds the whole network (about 300 KB,
-not compressed by the server), so reading it once a minute costs about
-0.4-0.5 GB a day per Gladys. The integration asks "only if changed since"
-(`If-Modified-Since`): a file not rebuilt since the last read costs a few
-bytes. Raise the departures interval to read less.
+**Data volume**: the trip updates file holds the whole network and the server does not
+compress it: from 150 KB at 5:22 to 780 KB at 6:52 on December 31, 2026. Read once a
+minute, it costs about 1 GB a day at most per Gladys. Raise the departures interval to
+read less.
 
 When a server answers with an error, is overloaded (HTTP 429, 5xx) or does
 not answer, the integration leaves it alone for a minute, then 2, 4… up to 6
@@ -84,12 +100,11 @@ scene actions say it too.
 **The data may be withdrawn.** Roma Mobilità may move or withdraw its feeds.
 A missing file, a web page served in place of a feed, or an empty answer is
 never shown as "no departure" nor as a line running normally: it is a failed
-read, as above. A file withdrawn (HTTP 404, 410) is asked again after 10
-minutes, then 20, 40, up to an hour; a refusal (HTTP 403) pauses like an
-overloaded server. A trip updates file listing no vehicle at all while the
-timetable expects departures within the hour (Rome runs night buses: at any
-hour) is a failed read too, never "no departure" at every stop. Roma Mobilità also gives these data as a travel aid only:
-they may be incomplete, and may not show the real state of the service.
+read, as above, and so is a feed dated more than 30 minutes ago. A file withdrawn
+(HTTP 404, 410) or refused (HTTP 401, 403) is said as such, and read again after 5
+minutes, 10, 30, then once an hour, until it comes back. Roma Mobilità also gives these
+data as a travel aid only: they may be incomplete, and may not show the real state of
+the service.
 
 ## Watching other stops (work, school…)
 
@@ -131,9 +146,11 @@ are `MEA`, `MEB`, `MEB1` and `MEC`.
 **Stop:**
 
 - **Next departure**, **Departure 2**…: the minutes to wait. 999 means no
-  departure is coming, or no data right now.
+  departure is coming, neither tracked nor scheduled, or no data right now (the summary
+  says which).
 - **Next departure route**…: the route ("40", "14").
-- **Next departures**: a summary, e.g. `40 3 min · 64 11 min`.
+- **Next departures**: a summary, e.g. `40 3 min · 64 ~25 min` ("~": scheduled, not
+  tracked).
 
 **Tram lines:** for each tram line (2, 3, 5, 8, 14, 19), a **status**
 (`Normal`, `Disrupted`, `Notice` or `Unknown`) and the **message** of the
@@ -159,33 +176,56 @@ line does not mean that the metro runs normally.
 
 **Triggers:**
 
-- **Departure approaching**: a departure gets under 1, 2, 3, 5, 10 or 15
-  minutes. Example: "when the 64 is 5 minutes away, turn the hall light on".
+- **Departure approaching**: a bus or tram **tracked live** gets under 1, 2, 3, 5, 10 or
+  15 minutes. Example: "when the 64 is 5 minutes away, turn the hall light on".
+  The scenes you already have keep working, without any change.
+- **Departure approaching (choice)**: the same, with one more choice, **Departures
+  that count**. "Tracked live only", the initial setting, is the trigger above.
+  "Also scheduled, not tracked" counts the times marked **~** too: the scene may
+  then start for a bus that comes much later, or that has gone by early.
+- **Metro**: its stations only have a timetable. **Departure approaching** starts there at
+  the scheduled time, as before; the other trigger needs "Also scheduled, not tracked".
+- For both:
+  - A vehicle starts the scene once per passage for a given number of minutes, even
+    when its time swings, or when it is first scheduled, then tracked (restarting the
+    integration forgets it). If Gladys refuses the event, it is sent once more, at
+    the next read, if it still holds.
+  - A vehicle already under that number of minutes when it comes on the list does not
+    start the scene, nor does one that has already left.
+  - When the feed stops tracking a bus on its approach, its scheduled time counts
+    again for "Also scheduled, not tracked", if the bus was within 2 minutes of it.
+  - **Route**: write it exactly as the board shows it, zeros and capitals included
+    (`64`, `05`, `nMB`). "NMB" never starts the scene.
+  - The scene gets the stop, the route, the minutes, **Tracked live** (yes/no) and
+    **Tracked or scheduled** (in words).
 - **Line status changed**: a line is disrupted, gets back to normal, or
   receives a notice. Example: "if tram 8 has a notice, send me a message".
 
 **Actions:**
 
 - **Read the next departures**: e.g. a message every morning "Your 64 comes
-  in {{minutes}} minutes".
+  in {{minutes}} minutes ({{timing}})". It gives the first departure even when it is
+  only scheduled: **Tracked live** and **Tracked or scheduled** say so, **Following
+  one tracked live** says it for the one after. The action fails, rather than answer
+  "0 departure", when the list may miss the route asked for.
 - **Read a line status**: returns the status, the alert message and `normal`
   (true or false).
 
 ## Troubleshooting
 
-| Message or symptom                                    | What to do                                                                                                    |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| "set the address of your house"                       | _Settings → Houses_: place the house on the map, then save the configuration of the integration again.        |
-| "Gladys did not share the location of your house"     | Reinstall the integration and accept the location access, or type stop numbers.                               |
-| Nothing in the Discover tab                           | Read the message of the configuration page: it says what is missing.                                          |
-| "Stop … is not in the Rome GTFS stop list"            | Check the number on the sign. A brand new stop comes with the next version of the integration.                |
-| "Rome GTFS did not answer well lately: next try in …" | Nothing to do: the integration tries again by itself at that time; the devices show 999 / `Unknown`.          |
-| "answered a web page instead of the … feed"           | The feed may have moved or been withdrawn: the integration tries again; if it lasts, tell us on the forum.    |
-| "… is no longer published at its address"             | The file was withdrawn or moved (HTTP 404): see the Roma Mobilità open data page; tried again up to hourly.   |
-| "… refuses to serve the … feed to this integration"   | The server blocks the integration (HTTP 403): tried again after a pause; if it lasts, tell us on the forum.   |
-| "… lists no vehicle at all (tracking down?)"          | The vehicle tracking of the feed is down: nothing to do, the devices come back with the next good read.       |
-| "Transitous, which gives the metro timetable, …"      | Transitous (metro timetable) does not answer: the buses and trams are not affected; tried again later.        |
-| A stop stays at 999                                   | No departure coming (at night), or a route filter matching no route of the stop (mind the zeros: `05` ≠ `5`). |
+| Message or symptom                                                         | What to do                                                                                                                                                                            |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "set the address of your house"                                            | _Settings → Houses_: place the house on the map, then save the configuration of the integration again.                                                                                |
+| "Gladys did not share the location of your house"                          | Reinstall the integration and accept the location access, or type stop numbers.                                                                                                       |
+| Nothing in the Discover tab                                                | Read the message of the configuration page: it says what is missing.                                                                                                                  |
+| "Stop … is not in the Rome GTFS stop list"                                 | Check the number on the sign. A brand new stop comes with the next version of the integration.                                                                                        |
+| "Rome GTFS did not answer well lately: next try in …"                      | Nothing to do: the integration tries again by itself at that time; the devices show 999 / `Unknown`.                                                                                  |
+| "(incomplete list)", "The timetable service (Transitous) is not answering" | Nothing to do: the tracked vehicles still show. The timetable is asked again, ever less often while the failure lasts (6 hours apart at most).                                        |
+| "…has not been updated for … min"                                          | The feed has stopped: nothing to do, the devices come back with it.                                                                                                                   |
+| "The Rome GTFS open data feed is gone", "…refuses the feed"                | The feed was moved, withdrawn or restricted: see the Roma Mobilità open data page, and watch the updates of this integration.                                                         |
+| A stop stays at 999                                                        | No departure in the next 16 hours, or a route filter matching no route of the stop (mind the zeros: `05` ≠ `5`).                                                                      |
+| The "Departure approaching" scene does not start                           | The bus was not tracked live (**~**): use "Departure approaching (choice)" and choose "Also scheduled, not tracked". Or the **Route** is not written as on the board (`05`, not `5`). |
+| A metro station shows "~" times                                            | Normal: the open feed has no real time for the metro, the timetable is shown.                                                                                                         |
 
 ## Privacy, data and licences
 
@@ -205,7 +245,7 @@ line does not mean that the metro runs normally.
 - Atac, Roma Mobilità and their logos are or may be trademarks of their
   owners; this integration is unofficial, not affiliated with nor endorsed by
   them, and uses no logo.
-- Directions, stop descriptions and the metro timetable:
+- Timetable, directions and stop descriptions:
   [Transitous](https://transitous.org/sources/), a free community service,
   from the same data.
 - Integration code: Apache 2.0 licence.

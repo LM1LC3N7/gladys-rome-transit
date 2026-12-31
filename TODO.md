@@ -115,7 +115,7 @@
     3L, 3NAV; 8 = 8, 8BUS; 14 = 14, 14L, 14NAV; 19 = 19, 19BUS, 19L, 19NAV;
     5 alone. "20L" (bus 20) and "03" (bus) stay out. A test lists these real
     ids literally (kills M5: `routeIds ['41']`). Docs say what a line covers.
-  - **I2, a fresh feed without any trip**: `decodeTripUpdates` counts every
+  - **I2, a fresh feed without any trip** (replaced on 2026-12-31, see below): `decodeTripUpdates` counts every
     trip update of the feed (deleted ones out); zero is a doubtful read
     (`GtfsRealtimeDecodeError` with a user message: last good read 5 min,
     then the outage) **only when the timetable expects departures within the
@@ -133,7 +133,7 @@
     The labels stay the GTFS short names (MEA, MEB1): cosmetic, not changed.
   - **M2**: `TransitousError` carries a bilingual message naming Transitous
     (metro timetable), shown by the outage status instead of "Rome GTFS".
-  - **M3**: the open feeds (`withdrawnPauses`, realtime only, never
+  - **M3** (now the sisters' `recordGone`: 5, 10, 30 min, then every hour): the open feeds (`withdrawnPauses`, realtime only, never
     Transitous where a 404 is one unknown stop) pause on 403 like a 429, and
     on 404/410 for 10 min doubling to 1 h; the cause (status) is kept with the
     pause (also in /data) so the paused reads still say "withdrawn" or
@@ -141,7 +141,7 @@
   - **M4**: `startsWithMarkup` skips a byte order mark and asks for "<" then a
     letter, "!", "?" or "/": a FeedMessage header 60 bytes long (`0a 3c` then a
     header field) is not a page; a page after blanks still is.
-  - **M6, volume**: 267-347 KB a read, no gzip nor ETag, ~0.4-0.5 GB a day.
+  - **M6, volume** (dropped on 2026-12-31, see below): 267-347 KB a read, no gzip nor ETag, ~0.4-0.5 GB a day.
     Reduced where the server allows: `If-Modified-Since` with the last
     `Last-Modified` (validated as an HTTP date), 304 serves the copy kept
     (one per feed). Little saved at a 60 s interval (the file moves every
@@ -177,6 +177,33 @@
 - Vehicle positions (`rome_rtgtfs_vehicle_positions_feed.pb`) if a "where is
   my bus" feature is wanted.
 
+## Real time completed with the timetable (2026-12-31)
+
+- **Neither `skipsStops` nor `listsEveryStop`**: 15 reads (2026-12-30 23:20 to 12-31 05:52
+  UTC). Before the first listed stop, 59,522 calls were already passed and 214 still ahead;
+  between two listed stops 9,861, after the last one 1,280, came back at times half an
+  hour later. A stop the feed does not list stays on the board with its scheduled time.
+- **Times a whole day off** (181 calls of about 82,000, mostly the first listed one):
+  brought within 12 hours of the header, for their `delay` too, in `onTheRightDay`.
+- **An empty feed is believed after 5 minutes** (from 03:07 to 04:22 local time in the
+  reads): the timetable shows the night buses. Review r1's I2 (a feed without any trip =
+  outage while the timetable expects departures) is replaced: a wrong "no departure" is
+  not possible any more, the timetable completes the feed or the board is unknown.
+- **`If-Modified-Since` dropped** (review r1's M6, r2's 502 on the conditional read): the
+  feed moves about every minute, it saved next to nothing. `src/api/http.js` is the
+  sisters' one again, with the pauses that count failures in flight once.
+- **`src/scenes/triggers.js`**: `departure_approaching` keeps starting by the timetable at
+  the metro stations, as it did in 0.1.1; the new trigger needs the choice "also scheduled".
+- **Known limits**: a scheduled departure may be a bus that does not run (nothing in the
+  feed says so); a stop served by a detour the feed does not describe keeps its scheduled
+  times.
+
 ## Next patch
 
-Next patch: r2 minors (502 on conditional TripUpdates read, text body without markup message, volume ~0.6 GB/day in docs, test for the 304 copy); measure night alerts rebuild (M9, 01:00-04:00 UTC).
+- **The site answers a bot check** (2026-12-31): HTTP 504 from 06:07 UTC, then, at 08:53, a
+  302 of the feeds to `validate.perfdrive.com` (HTTP 477) for a plain client of the
+  development machine. Not bypassed. To check from a home: if it lasts, the module reads no
+  feed any more (a failed read, then 999 and the cause in the status line).
+
+- Measure the rebuild of the alerts at night (M9, 01:00-04:00 UTC): the reads of
+  2026-12-31 held the trip updates only.
