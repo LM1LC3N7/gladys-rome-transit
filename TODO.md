@@ -217,3 +217,5 @@
 
 - Measure the rebuild of the alerts at night (M9, 01:00-04:00 UTC): the reads of
   2026-12-31 held the trip updates only.
+
+Next patch: a bus known 28 min late goes back to its scheduled time while the feed is refused (src/api/board.js boardOf); when the metro timetable has ended and the feed is refused, the status gives the refusal as the cause for every device (src/status.js:153); status disconnected when every device is unknown (src/status.js:160)
