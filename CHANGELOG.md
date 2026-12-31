@@ -12,9 +12,9 @@ the notes of the version's GitHub Release.
 
 ### Fixed
 
-- The devices left without any data (the line status, or a stop without its timetable either) show
-  999 or "Unknown" after about 3 minutes, three failed reads in a row at least; it was after three
-  failed reads, two minutes when the refresh interval is 60 seconds.
+- The lines left without any data show "Unknown" after about 3 minutes, three failed reads in a row
+  at least; it was after three failed reads, two minutes when the refresh interval is 60 seconds. A
+  stop without its timetable either shows 999 after about 7 minutes (6 before).
 - "Line status changed" starts, once, for a line that went down or came back while the network was
   not answering, or while its alerts were too old, at the first good read. Such an event was lost
   after three failed reads, or as soon as the alerts were too old.

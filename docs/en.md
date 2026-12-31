@@ -104,9 +104,9 @@ answer, the integration leaves it alone for a minute, then 2, 4… up to 6 hours
 or longer if the server asks for it (`Retry-After`, capped at 6 hours). This
 pause survives a restart of the integration. One failed read changes nothing on
 the devices; after about 5 minutes without real time, the stops turn to the
-timetable, and the devices left without any data show, after about 3 minutes (3
-failed reads in a row at least), 999 and an empty route (stops), `Unknown`
-(lines) and “No data right now” in the summary, and the status line of the
+timetable, and the devices left without any data show, 999 and an empty
+route (stops, after about 7 minutes), `Unknown` (lines, after about 3 minutes and
+3 failed reads in a row) and “No data right now” in the summary, and the status line of the
 integration says when the next try is, until the next good read. A line that
 went down or came back meanwhile starts its scenes at that read. After more than
 5 minutes, “Departure approaching” does not announce late the thresholds crossed
