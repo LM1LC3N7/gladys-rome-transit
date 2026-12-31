@@ -129,7 +129,7 @@ tel, et relu après 5 minutes, 10, 30, puis une fois par heure, jusqu’à son r
 **Le réseau peut refuser l’intégration.** Le 31 décembre 2026, son site renvoyait les
 requêtes automatiques vers une page de contrôle anti-robot. L’intégration n’y va pas et ne
 cherche pas à la contourner : elle compte un refus, affiche les horaires prévus et
-réessaie environ une fois par heure (une soixantaine de requêtes par jour en tout). Rien à
+réessaie environ une fois par heure (environ 120 requêtes par jour en tout). Rien à
 régler chez vous.
 
 Roma Mobilità fournit aussi ces données comme une aide au voyage seulement :

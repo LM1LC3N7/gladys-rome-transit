@@ -120,7 +120,7 @@ once an hour, until it comes back.
 **The network may refuse the integration.** On December 31, 2026 its site sent automatic
 requests to an anti-robot check page. The integration does not go there and does not try
 to get around it: it counts a refusal, shows the timetable, and tries again about once an
-hour (some sixty requests a day in all). Nothing to change on your side.
+hour (about 120 requests a day in all). Nothing to change on your side.
 
 Roma Mobilità also gives these
 data as a travel aid only: they may be incomplete, and may not show the real state of

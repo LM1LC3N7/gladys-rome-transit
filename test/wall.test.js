@@ -192,7 +192,7 @@ test('every 4xx of an open feed is a refusal, except those that say something el
   assert.match(said(429).fr, /limite les requêtes/);
 });
 
-test('a day behind the wall: some sixty requests, none to the check', async () => {
+test('a day behind the wall: one attempt an hour, none to the check', async () => {
   let minute = 0;
   const start = Date.UTC(2026, 11, 31, 10);
   const now = () => start + minute * 60_000;
