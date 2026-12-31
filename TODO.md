@@ -8,18 +8,18 @@
   is written in `src/` nor in a test: the User-Agent reads package.json.
 - **Base**: gladys-adelaide-metro (lot 31, published, reviewed APPROVED r3),
   copied whole: it is the newest sister and already carries the lessons of
-  gladys-hamilton-transit and gladys-mississauga-transit (outage after 3
-  failed reads or 5 minutes, empty / headerless / stale alerts never
-  "Normal", growing pause per source after 429/5xx with `Retry-After`, bounded
-  bodies, monotonic clock, category `transport`, the brand kept out of the
-  shown names) and of the lot 31 (every stop_id of the real time matched to
-  the table, an error, empty or JSON answer never "no departure"). The
-  neighbour named by the lot, gladys-hamilton-transit, reads its route table
-  at run time because the HSR renumbers its route_ids; Rome does not (route_id
-  = short name, stop_id = stop code) and its archive is 68.6 MB (too much for
-  the 256 MB container): no run-time archive here. The template's dead code
-  (camera, light, plug, motionSensor, switchDevice, weatherStation, the
-  template scenes, widgets and weather, and their tests) is gone.
+  gladys-hamilton-transit and gladys-mississauga-transit (outage after 3 failed
+  reads and 3 minutes, empty / headerless / stale alerts never "Normal", growing
+  pause per source after 429/5xx with `Retry-After`, bounded bodies, monotonic
+  clock, category `transport`, the brand kept out of the shown names) and of the
+  lot 31 (every stop_id of the real time matched to the table, an error, empty
+  or JSON answer never "no departure"). The neighbour named by the lot,
+  gladys-hamilton-transit, reads its route table at run time because the HSR
+  renumbers its route_ids; Rome does not (route_id = short name, stop_id = stop
+  code) and its archive is 68.6 MB (too much for the 256 MB container): no
+  run-time archive here. The template's dead code (camera, light, plug,
+  motionSensor, switchDevice, weatherStation, the template scenes, widgets and
+  weather, and their tests) is gone.
 - **Access re-checked 2026-12-20** (04:30-04:45 UTC): the four files of the
   Roma Mobilità open data page (`romamobilita.it/sites/default/files/…`:
   trip updates 161 KB, service alerts 53 KB, vehicle positions 38 KB, static
@@ -47,7 +47,7 @@
 - **Revocable feeds**: a withdrawn file (404), an error, an empty answer or a
   web page served in place of the feed (HTML type, or a body starting with
   "<" — the server sends no type) fails the read: unknown values after 3
-  reads or 5 minutes (outage path), never old values nor "no departure" /
+  reads and 3 minutes (outage path), never old values nor "no departure" /
   "Normal". Tested on both feeds, locked by mutants.
 - **No logo, no brand as a shown name** (lot 32 brief): no licence nor terms
   page grants the logos of Atac, Roma Mobilità or Roma Capitale, and CC BY-SA
@@ -219,3 +219,12 @@
   2026-12-31 held the trip updates only.
 
 Next patch: a bus known 28 min late goes back to its scheduled time while the feed is refused (src/api/board.js boardOf); when the metro timetable has ended and the feed is refused, the status gives the refusal as the cause for every device (src/status.js:153); status disconnected when every device is unknown (src/status.js:160)
+
+## Outage after 3 minutes (2026-12-31)
+
+- When the real time comes back after a while on the timetable alone, the thresholds crossed
+  meanwhile start together for one bus ("15", "10" and "5" for a bus 4 minutes away):
+  `departureCrossings` (src/scenes/triggers.js) keeps the marks a "~" crossed for the tracked bus,
+  on purpose. Forgetting them after 5 minutes without real time would also lose crossings of the
+  scenes that take the "~" (`tracking: all`, same memory). To decide for the whole family: only
+  the lowest mark still true, as for an event Gladys refused.

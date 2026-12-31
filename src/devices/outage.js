@@ -6,9 +6,9 @@
 // a source down for a while (a pause of the operator's server after 429/5xx
 // lasts up to 6 hours) must not leave the last countdown ("2 min"), route and
 // line status on screen as if they were current. So a device whose reads
-// failed OUTAGE_AFTER_FAILURES times in a row, or for OUTAGE_AFTER_MS since
+// failed OUTAGE_AFTER_FAILURES times in a row, and for OUTAGE_AFTER_MS since
 // the first failure, is "in outage": its blueprint publishes its "unknown"
-// states once (`outageStates`), and the status line of the integration says
+// states (`outageStates`), and the status line of the integration says
 // so (`setOutageListener`, read by src/status.js). The next good read lifts
 // it and publishes the real values again.
 //
@@ -16,18 +16,27 @@
 // (src/api/board.js): its reads are good ones, no outage, but the status line says that
 // the real time is missing (`recordRealtimeDown`).
 //
+// Failures that last LONG_FAILURE_MS are a long outage: a stop then starts its
+// approaches afresh, for what it knew is too old to announce a bus on time.
+//
 // Times are read on the monotonic clock: a wall clock jump neither declares
 // nor hides an outage.
 // -----------------------------------------------------------------------------
 
 /** Failures in a row that make an outage. */
 export const OUTAGE_AFTER_FAILURES = 3;
-/** Time since the first failure in a row that makes an outage. */
-export const OUTAGE_AFTER_MS = 5 * 60_000;
+/**
+ * Time since the first failure in a row that makes an outage, with them: three
+ * minutes, less the few seconds a tick may be early. Three failures alone are one
+ * minute, at the shortest interval.
+ */
+export const OUTAGE_AFTER_MS = 170_000;
+/** Time since the first failure in a row that makes a long outage. */
+export const LONG_FAILURE_MS = 5 * 60_000;
 
 /**
  * @type {Map<string, { failures: number, since: number, inOutage: boolean,
- *   userMessage?: { en: string, fr: string } }>} per blueprint key
+ *   userMessage?: { en: string, fr: string }, cause?: object }>} per blueprint key
  */
 const failing = new Map();
 
@@ -61,21 +70,31 @@ function notify() {
  * @param {string} key the blueprint key
  * @param {{ userMessage?: { en: string, fr: string } }} [err]
  * @param {number} [now] monotonic clock, for tests
- * @returns {{ entered: boolean, inOutage: boolean }} `entered`: this failure
- *   started the outage (publish the unknown states, once)
+ * @returns {{ entered: boolean, inOutage: boolean, long: boolean,
+ *   cause?: { userMessage?: { en: string, fr: string } } }}
+ *   `entered`: this failure started the outage; `long`: the reads have failed for
+ *   LONG_FAILURE_MS; `cause`: the explanation the outage started with, what the
+ *   devices say of it until it ends
  */
 export function recordReadFailure(key, err, now = performance.now()) {
   const entry = failing.get(key) ?? { failures: 0, since: now, inOutage: false };
   entry.failures += 1;
   if (err?.userMessage) entry.userMessage = err.userMessage;
   failing.set(key, entry);
-  if (entry.inOutage) return { entered: false, inOutage: true };
-  if (entry.failures >= OUTAGE_AFTER_FAILURES || now - entry.since >= OUTAGE_AFTER_MS) {
+  const lasted = now - entry.since;
+  const entered =
+    !entry.inOutage && entry.failures >= OUTAGE_AFTER_FAILURES && lasted >= OUTAGE_AFTER_MS;
+  if (entered) {
     entry.inOutage = true;
-    notify();
-    return { entered: true, inOutage: true };
+    entry.cause = { userMessage: entry.userMessage };
   }
-  return { entered: false, inOutage: false };
+  if (entered) notify();
+  return {
+    entered,
+    inOutage: entry.inOutage,
+    long: entry.inOutage && lasted >= LONG_FAILURE_MS,
+    cause: entry.cause,
+  };
 }
 
 /**

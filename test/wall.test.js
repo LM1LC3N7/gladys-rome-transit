@@ -5,7 +5,7 @@
 // their timetable, and the user reads why, without any HTTP status.
 // -----------------------------------------------------------------------------
 
-import { test, beforeEach, afterEach } from 'node:test';
+import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateWidgetContent } from '@gladysassistant/integration-sdk';
 import { createFakeGladys } from './helpers/fakeGladys.js';
@@ -91,7 +91,11 @@ function createdGladys(...ids) {
 }
 const last = (gladys, feature) =>
   gladys.published.filter((entry) => entry.featureExternalId === feature).at(-1);
+/** The monotonic clock, which moves by a minute at each poll. */
+let polls = 0;
+const realMono = performance.now.bind(performance);
 async function poll(gladys, id) {
+  polls += 1;
   clearPollSchedule();
   return pollDevice(gladys, { external_id: id }, config).then(
     () => 'ok',
@@ -122,8 +126,10 @@ beforeEach(() => {
   clearOutages();
   clearPauses();
   setOutageListener(null);
+  mock.method(performance, 'now', () => realMono() + polls * 60_000);
 });
 afterEach(() => {
+  mock.restoreAll();
   restoreFetch();
   setHttpClock();
   setOutageListener(null);
@@ -289,7 +295,7 @@ test('the timetable missing too: departures unknown, never "no departure"', asyn
     clearStateCache();
     stubFetch({ ...wall, [TIMETABLE]: timetable });
     const expected = `${FEED_REFUSED_MESSAGE.fr} ${REALTIME_DOWN.nothing.fr}`;
-    for (let read = 0; read < 3; read += 1) {
+    for (let read = 0; read < 4; read += 1) {
       const err = await poll(gladys, STOP_ID);
       assert.equal(err.userMessage.fr, expected);
       assert.equal(err.userMessage.en, `${FEED_REFUSED_MESSAGE.en} ${REALTIME_DOWN.nothing.en}`);
@@ -437,6 +443,7 @@ test('the status line is told when the reason changes, not at every read', () =>
   assert.equal(realtimeDownOf(['c']), undefined);
   // In outage, a stop shows nothing: not its timetable.
   recordReadFailure('b', null, 0);
+  recordReadFailure('b', null, 1);
   assert.deepEqual(realtimeDownOf(['b']), { refused: false });
   recordReadFailure('b', null, 1e9);
   assert.equal(realtimeDownOf(['b']), undefined);

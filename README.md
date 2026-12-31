@@ -62,11 +62,10 @@ Requires Gladys **5.3.0** or later.
   (`rome_rtgtfs_service_alerts_feed.pb`), every 5 minutes (rebuilt every 5
   minutes). A header older than 20 minutes, or ahead of now, makes every line
   unknown.
-- **A feed withdrawn**: the data may be withdrawn by its publisher. A missing
-  file, an error or a web page in place of a feed is never "no departure" nor
-  "Normal": after 3 failed reads or 5 minutes, the devices show unknown values
-  and the status line says it. When the timetable is missing, the board says that it is
-  incomplete.
+- **A feed withdrawn**: the data may be withdrawn by its publisher. A missing file, an
+  error or a web page in place of a feed is never "no departure" nor "Normal": after 3
+  failed reads and 3 minutes, the devices show unknown values and the status line says
+  it. When the timetable is missing, the board says that it is incomplete.
 - **Directions and stop descriptions**: [Transitous](https://transitous.org/sources/).
 - **Politeness**: a User-Agent naming the integration, one read of each feed
   per interval whatever the number of stops, bodies bounded (8 MB), and a

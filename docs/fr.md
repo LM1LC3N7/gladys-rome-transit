@@ -108,16 +108,18 @@ compresse pas : de 150 Ko à 5 h 22 à 780 Ko à 6 h 52 le 31 décembre 2026. Lu
 minute, il coûte au plus environ 1 Go par jour et par Gladys. Augmentez l’intervalle des
 passages pour lire moins.
 
-Quand un serveur répond par une erreur, est surchargé (HTTP 429, 5xx) ou ne
-répond pas, l’intégration le laisse tranquille une minute, puis 2, 4…
-jusqu’à 6 heures, ou plus longtemps s’il le demande (`Retry-After`, plafonné
-à 6 heures). Cette pause survit à un redémarrage de l’intégration. Une
-lecture ratée ne change rien aux appareils ; après 3 lectures ratées de suite
-(ou 5 minutes), les arrêts passent aux horaires prévus, et les appareils restés sans
-aucune donnée affichent 999 et une ligne vide (arrêts), `Inconnu`
-(lignes) et « Pas de données pour l’instant » dans le résumé, et la ligne
-d’état de l’intégration dit quand aura lieu le prochain essai, jusqu’à la
-prochaine bonne lecture. Les widgets et les actions de scène le disent aussi.
+Quand un serveur répond par une erreur, est surchargé (HTTP 429, 5xx) ou ne répond
+pas, l’intégration le laisse tranquille une minute, puis 2, 4… jusqu’à 6 heures, ou
+plus longtemps s’il le demande (`Retry-After`, plafonné à 6 heures). Cette pause
+survit à un redémarrage de l’intégration. Une lecture ratée ne change rien aux
+appareils ; après environ 5 minutes sans temps réel, les arrêts passent aux horaires
+prévus, et les appareils restés sans aucune donnée affichent, après environ 3
+minutes (3 lectures ratées de suite au moins), 999 et une ligne vide (arrêts),
+`Inconnu` (lignes) et « Pas de données pour l’instant » dans le résumé, et la ligne
+d’état de l’intégration dit quand aura lieu le prochain essai, jusqu’à la prochaine
+bonne lecture. Une ligne perturbée ou rétablie entre-temps lance ses scènes à cette
+lecture. Au-delà de 5 minutes, le déclencheur de passage n’annonce pas en retard les
+seuils franchis entre-temps. Les widgets et les actions de scène le disent aussi.
 
 **Les données peuvent être retirées.** Roma Mobilità peut déplacer ou retirer
 ses flux. Un fichier absent, une page web servie à la place d’un flux ou une

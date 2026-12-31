@@ -99,16 +99,18 @@ compress it: from 150 KB at 5:22 to 780 KB at 6:52 on December 31, 2026. Read on
 minute, it costs about 1 GB a day at most per Gladys. Raise the departures interval to
 read less.
 
-When a server answers with an error, is overloaded (HTTP 429, 5xx) or does
-not answer, the integration leaves it alone for a minute, then 2, 4… up to 6
-hours, or longer if the server asks for it (`Retry-After`, capped at 6
-hours). This pause survives a restart of the integration. One failed read
-changes nothing on the devices; after 3 failed reads in a row (or 5
-minutes), the stops turn to the timetable, and the devices left without any data
-show 999 and an empty route (stops), `Unknown` (lines) and
-“No data right now” in the summary, and the status line of the integration
-says when the next try is, until the next good read. The widgets and the
-scene actions say it too.
+When a server answers with an error, is overloaded (HTTP 429, 5xx) or does not
+answer, the integration leaves it alone for a minute, then 2, 4… up to 6 hours,
+or longer if the server asks for it (`Retry-After`, capped at 6 hours). This
+pause survives a restart of the integration. One failed read changes nothing on
+the devices; after about 5 minutes without real time, the stops turn to the
+timetable, and the devices left without any data show, after about 3 minutes (3
+failed reads in a row at least), 999 and an empty route (stops), `Unknown`
+(lines) and “No data right now” in the summary, and the status line of the
+integration says when the next try is, until the next good read. A line that
+went down or came back meanwhile starts its scenes at that read. After more than
+5 minutes, “Departure approaching” does not announce late the thresholds crossed
+meanwhile. The widgets and the scene actions say it too.
 
 **The data may be withdrawn.** Roma Mobilità may move or withdraw its feeds.
 A missing file, a web page served in place of a feed, or an empty answer is
