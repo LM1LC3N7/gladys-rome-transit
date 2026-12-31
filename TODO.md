@@ -220,6 +220,8 @@
 
 Next patch: a bus known 28 min late goes back to its scheduled time while the feed is refused (src/api/board.js boardOf); when the metro timetable has ended and the feed is refused, the status gives the refusal as the cause for every device (src/status.js:153); status disconnected when every device is unknown (src/status.js:160)
 
+Next patch: say in the docs (EN, FR) that after an outage a threshold may start late, and advise {{minutes}} in the message
+
 ## Outage after 3 minutes (2026-12-31)
 
 - When the real time comes back after a while on the timetable alone, the thresholds crossed
